@@ -4,3 +4,7 @@ dist-ssr
 *.local
 .DS_Store
 .vite
+# Images de reference et notes de travail, locales
+refs/
+HANDOFF.md
+__pycache__
