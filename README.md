@@ -9,24 +9,22 @@ en **3D temps réel** (three.js).
 
 ---
 
-## 1. Concept (10 lignes)
+## 1. Concept
 
 Après le Grand Décrochage climatique de 2041, Méridienne confie sa conduite à
-NEXUS, un système d'exploitation urbain. L'utilisateur n'observe pas un tableau
-de bord : il **arbitre**. Chaque année, une modale présente trois dossiers tirés
-d'un catalogue de 48 politiques ; **trancher relance le temps**, qui avance
-alors d'une année et soumet les dossiers suivants — on ne peut pas dérouler la
-projection sans gouverner. Chaque décision
-applique un effet immédiat annoncé, puis révèle des conséquences différées,
-souvent indésirables, jamais annoncées à l'avance. En 2069, la chambre
-régionale des comptes rend son **bilan de mandat**. Trois couches synchronisées composent
-l'interface : la **ville vivante** (carte cartographique en canvas qui réagit
-aux politiques), la **ligne temporelle** manipulable (glisser, jouer, comparer),
-et le **centre de décision** (trois axes stratégiques, choix à coût, bénéfice et
-risque). La trajectoire complète est une fonction **déterministe** des décisions
-promulguées : `timeline = f(décisions)`. Le passé est figé, le futur se
-recalcule. L'expérience se situe entre le simulateur stratégique, l'installation
-institutionnelle et le design spéculatif.
+NEXUS, un système d'exploitation urbain. On n'y construit jamais sur un terrain vide :
+on transforme une ville déjà habitée, immeuble par immeuble.
+
+- **Les chantiers** : toucher un immeuble ouvre sa fiche, avec quatre travaux possibles
+  (surélever, rénover, planter, changer d'usage), leur prix, leur durée et leurs effets.
+  Trois équipes travaillent en parallèle. À la livraison, les occupants emménagent.
+- **Le vote annuel** : chaque année, trois dossiers tirés d'un catalogue de 48 politiques.
+  Il faut en voter un avant janvier. Les effets immédiats sont annoncés, les effets
+  différés se découvrent plus tard.
+- **Le bilan** : en 2069, la chambre régionale des comptes note le mandat sur 100.
+  L'objectif est de 80.
+
+La trajectoire est déterministe : `timeline = f(décisions, chantiers, date)`.
 
 ## 2. Design tokens principaux
 
@@ -34,57 +32,68 @@ Définis dans [`src/styles/tokens.css`](src/styles/tokens.css).
 
 | Rôle | Valeur |
 | --- | --- |
-| Encre (surfaces) | `#06080a` → `#242e33` (7 niveaux) |
-| Os / texte | `#e9e5d9` (`--paper`), dim `#a7ada9` |
-| Signal / alerte | `#dd4b2a` (vermillon) |
-| Attention / énergie | `#d6a13a` (ambre) |
-| Donnée | `#66b1a6` (teal) · flux `#8993cf` (indigo) |
-| Vivant / biodiversité | `#83a86a` (vert) |
-| Confiance | `#b07fb8` (violet) · mobilité `#7fb0c9` |
-| Focus | `#f2c14e` |
-| Typo données | `ui-monospace` (tabular-nums) |
-| Typo texte | `Inter`, system-ui |
-| Trame de fond | grille cartographique 32 px + vignettage |
+| Surfaces | `#dfe7ec` (fond), `#fbfdfe` (cartes), `#f0f5f8` (encarts) |
+| Texte | `#0f2533` (`--paper`), secondaire `#48606f` |
+| Action | `#0b6b75` (`--accent`) |
+| Alerte | `#bf3417` |
+| Énergie, attention | `#8f5f00` |
+| Confiance | `#854794` |
+| Focus | `#f5a83b` |
+| Typographie | Albert Sans (licence OFL, servie par le site) |
 
-Aucune image externe, aucun dégradé néon, aucun glassmorphism décoratif.
-Toute la ville, les jauges et les courbes sont **construites en code** (Canvas + SVG).
+Aucun dégradé néon, aucun glassmorphism décoratif. Les jauges et les courbes sont
+construites en code (SVG) ; la ville vient d'un kit d'immeubles modélisé dans Blender.
 
 ## 3. Arborescence des composants
 
 ```
-App                          # layout, clavier global, horloge, easter egg
-├─ Intro                     # séquence d'ouverture < 15 s, désactivable
-├─ TopBar                    # wordmark, indice de santé urbaine, mode, undo/redo
-├─ stage (mode = ops)
-│  ├─ CityScene              # three.js : parcellaire BSP, 10 archétypes bâtis,
-│  │  │                        panneaux solaires et toitures végétalisées selon
-│  │  │                        les indicateurs, grues sur les quartiers qui se
-│  │  │                        densifient, voile de pollution, lignes de
-│  │  │                        transport votées, éoliennes, IBL + ombres.
-│  │  │                        Quartiers = boutons focusables projetés en 2D.
-│  │  └─ DistrictInspector   # panneau quartier (avant/après vs 2049)
-│  └─ stage-rail
-│     ├─ IndicatorPanel      # 7 indicateurs : jauge segmentée + Sparkline
-│     └─ EventFeed           # dépêches narratives NEXUS (aria-live)
-├─ stage (mode = archive)
-│  └─ Archives
-│     ├─ DecisionLog         # registre chronologique des délibérations
-│     ├─ CausalGraph         # relations de cause à effet (survol interactif)
-│     └─ CompareBlock        # comparaison temporelle A → B
-├─ Timeline                  # scrubber 2049-2069, lecture, vitesse, marqueurs
-├─ DecisionCenter            # drawer : 3 axes, cartes à découverte progressive
-├─ YearDossiers              # modale des dossiers de l'année (auto, ⇥ différable)
-├─ Epilogue                  # bilan de mandat en 2069 : verdict, 2049→2069,
-│                             arbitrages par axe, faits marquants, rejouer
-├─ CommandPalette            # ⌘/Ctrl+K
-├─ HelpOverlay               # raccourcis clavier
-└─ Toast                     # notifications
+App                          # layout, clavier global, horloge
+├─ Intro                     # film d'ouverture de 14,6 s, muet, passable à tout moment
+├─ CityScene                 # three.js en plein écran : caméra, lumière, étiquettes, sélection
+│  └─ ContextCard            # fiche de l'immeuble ou du quartier, à côté de sa cible
+├─ Hud                       # chiffres, hauteur de vue, couches, menu, chantiers, temps
+├─ Dashboard                 # panneau à trois onglets
+│  ├─ Timeline, IndicatorPanel
+│  ├─ EventFeed              # journal
+│  └─ Archives               # dossiers votés, comparaison de deux années
+├─ YearDossiers              # vote annuel
+├─ DecisionCenter            # tous les dossiers
+├─ Epilogue                  # bilan de mandat en 2069
+└─ CommandPalette, HelpOverlay, Toast
 
 sim/   types · catalogue (48 politiques) · data (ville, indicateurs)
        engine (projection pure + tirage des dossiers annuels + verrou)
-store/ store externe (useSyncExternalStore) + undo/redo
-lib/   format · colors (rampes) · audio (WebAudio) · scene3d (géométrie procédurale three.js)
+       chantiers (travaux, coûts, durées, effets)
+store/ store externe (useSyncExternalStore) + undo/redo · partie (sauvegarde)
+lib/   format · colors (rampes) · audio (WebAudio) · scene3d (repère, contours, réseau)
+city/  plan (implantation) · city (instances, trafic, réaction aux décisions)
+       develop (évolution des immeubles, chantiers) · noms (adresses) · material (shader du kit) · ground · water · atmosphere (ciel, brume) · assets
+tools/ blender/ (kit d'immeubles, scripts Python) · film.sh (montage de l'intro)
 hooks/ useClock · useCurrentYear
+```
+
+### Ce que la ville montre
+
+| Donnée ou décision | Ce qui bouge |
+| --- | --- |
+| Énergie du quartier | part des fenêtres allumées |
+| Végétation | serres et plantations des toits, arbres |
+| Densité | étages et immeubles qui apparaissent, grues de chantier |
+| Pollution | voile au-dessus du quartier |
+| Émissions nettes | niveau de l'eau, maisons du marais qui montent sur leurs pieux |
+| Tram, métro, RER, fret fluvial | ligne au sol et rames ou navettes en circulation |
+| Éolien au large | sept éoliennes en mer |
+
+### Régénérer le kit d'immeubles
+
+Blender 5.1 et Python 3 avec Pillow. Un appel par famille (`affaires`, `residentiel`,
+`historique`, `mixte`, `portuaire`, `humide`, `engins`), puis l'assemblage :
+
+```bash
+cd tools/blender
+blender -b --factory-startup -P immeubles.py -- <dossier>/kit affaires
+cd ../..
+python tools/blender/emballer.py <dossier> public/ville
 ```
 
 ## 4. Lancer le projet
@@ -112,9 +121,9 @@ https://leiaperch.github.io/nexus-2049/
 | `Espace` | Lancer / mettre en pause |
 | `←` `→` | Reculer / avancer d'un an (`⇧` = 5 ans) |
 | `Home` / `End` | Aller à 2049 / 2069 |
-| `S` | Changer la vitesse (×0.5 → ×4) |
-| `D` | Ouvrir le centre de décision |
-| `V` | Basculer Opérationnel / Archives |
+| `S` | Changer la vitesse (1×, 2×, 4×) |
+| `D` | Ouvrir tous les dossiers |
+| `V` | Ouvrir le tableau de bord |
 | `M` | Activer / couper l'ambiance sonore |
 | `1` … `5` | Changer la couche cartographiée |
 | `Ctrl/⌘ + Z` | Annuler · `Ctrl/⌘ + Y` (ou `⇧Z`) rétablir |
@@ -133,24 +142,27 @@ https://leiaperch.github.io/nexus-2049/
 - Structure sémantique (`header`, `main`, `section`, `dialog`, tables), `sr-only`, skip-link.
 - Dépêches en `aria-live="polite"`, toasts en `aria-live="assertive"`.
 - Cibles tactiles ≥ 44 px en pointeur grossier.
-- `prefers-reduced-motion` : intro, flux animés, scanlines et reflets désactivés.
-- Textes sur fond encre au-dessus de 4.5:1 ; deltas doublés d'un glyphe ▲/▼/■.
+- `prefers-reduced-motion` : film remplacé par une image fixe, transitions coupées.
+- deltas doublés d'un glyphe ▲/▼/■.
 
 **Performance**
-- Un seul `requestAnimationFrame` pour la carte (6 polygones, DPR plafonné à 2).
+- Un seul `requestAnimationFrame` pour la carte ; environ 670 000 triangles et 160 appels
+  de dessin en vue large, animations calculées dans le vertex shader.
+- Résolution réduite par crans sous 40 images/s ; ni bloom ni reflets au doigt ou sous 768 px ;
+  le miroir de l'eau est recalculé une image sur deux en mouvement, une sur douze à l'arrêt.
 - Store externe : seuls les composants abonnés se re-rendent.
-- Projection recalculée uniquement à la promulgation/abrogation, pas au scrub.
-- Bundle ≈ 103 kB gzip (React + Framer Motion inclus), aucune ressource réseau.
+- Projection recalculée au vote, au lancement d'un chantier et au changement de mois.
+- JavaScript ≈ 296 kB gzip, ville 4,4 Mo, film d'ouverture 3,4 Mo, tout servi par le site.
 
 ## 7. Limites techniques (honnêtes)
 
-- La ville est une **maquette 3D low-poly générée en code** (aucun asset), pas un
-  rendu urbain photoréaliste — choix assumé de direction artistique. Elle exige
-  WebGL ; sur GPU logiciel (rasterizer CPU) la première compilation des shaders
+- La ville est une **maquette 3D**, moins détaillée de près que le film d'ouverture.
+  Elle exige WebGL 2 ; sur GPU logiciel (rasterizer CPU) la première compilation des shaders
   peut prendre quelques secondes.
 - Le modèle de simulation est **plausible mais non calibré** sur des données
   réelles : il vise la cohérence des arbitrages, pas la prévision.
-- Pas de persistance : recharger la page réinitialise la trajectoire (état en mémoire).
+- Une seule partie, enregistrée dans le navigateur (`localStorage`, clé `nexus-2049/partie`).
+- L'application n'est pas installable : ni manifeste, ni service worker.
 - L'ambiance sonore est **procédurale et minimale** (bips WebAudio), pas une
   bande-son ; désactivée par défaut, elle nécessite une interaction pour démarrer.
 - Le comparateur temporel compare deux instantanés d'indicateurs ; il ne rejoue
