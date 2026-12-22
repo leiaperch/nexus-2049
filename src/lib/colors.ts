@@ -5,6 +5,7 @@ export const INDICATOR_COLORVAR: Record<string, string> = {
   carbon: "var(--c-carbon)",
   qol: "var(--c-qol)",
   budget: "var(--c-budget)",
+  capital: "var(--c-capital)",
   energy: "var(--c-energy)",
   mobility: "var(--c-mobility)",
   biodiversity: "var(--c-biodiversity)",
@@ -87,8 +88,8 @@ export function metricValue(
 
 export const MAP_METRIC_LABEL: Record<AppState["mapMetric"], string> = {
   pollution: "Pollution",
-  greenery: "Vegetation",
-  density: "Densite",
-  energyUse: "Intensite energetique",
+  greenery: "Végétation",
+  density: "Densité",
+  energyUse: "Intensité énergétique",
   satisfaction: "Satisfaction",
 };

@@ -5,7 +5,9 @@ import { lookupDecision } from "../sim/engine";
 import { END_YEAR, START_YEAR, type IndicatorKey } from "../sim/types";
 import { actions, useStore } from "../store/store";
 import { INDICATOR_COLORVAR } from "../lib/colors";
-import { fmtIndicator, fmtPop, fmtSigned, normIndicator } from "../lib/format";
+import { fmtIndicator, fmtPop, fmtSigned } from "../lib/format";
+import { cityScore, SCORE_GOAL } from "../lib/score";
+import { Icon } from "./icons";
 import { Sparkline } from "./Sparkline";
 
 const ORDER: IndicatorKey[] = [
@@ -42,7 +44,7 @@ function verdictFor(score: number, budget: number, carbon: number, trust: number
       body: "Les objectifs matériels ont été tenus, mais sans la population. La défiance atteint un seuil qui rend inapplicables les politiques votées : la prochaine mandature héritera d'un territoire ingouvernable.",
       tone: "bad",
     };
-  if (score >= 80 && carbon < 9)
+  if (score >= SCORE_GOAL && carbon < 9)
     return {
       code: "VERDICT 01",
       title: "Transition accomplie",
@@ -88,18 +90,7 @@ export function Epilogue() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  const score = useMemo(() => {
-    // ressources de gouvernance exclues : elles servent a agir, pas a noter
-    const six = INDICATORS.filter(
-      (m) => m.key !== "budget" && m.key !== "capital",
-    );
-    const s = six.reduce(
-      (acc, m) =>
-        acc + normIndicator(last.indicators[m.key], m.min, m.max, m.higherBetter),
-      0,
-    );
-    return Math.round((s / six.length) * 100);
-  }, [last]);
+  const score = cityScore(last.indicators);
 
   const verdict = verdictFor(
     score,
@@ -156,11 +147,11 @@ export function Epilogue() {
             </h2>
           </div>
           <button
-            className="btn btn-icon"
+            className="ibtn"
             onClick={() => actions.closeEpilogue()}
             aria-label="Fermer le bilan"
           >
-            ✕
+            <Icon name="close" />
           </button>
         </header>
 
@@ -170,7 +161,6 @@ export function Epilogue() {
             <span className="label">indice final</span>
           </div>
           <div className="epi-verdict-txt">
-            <span className="label">{verdict.code}</span>
             <h3 className="epi-verdict-title">{verdict.title}</h3>
             <p className="epi-verdict-body">{verdict.body}</p>
           </div>
@@ -185,7 +175,7 @@ export function Epilogue() {
                   <th scope="col" className="label">indicateur</th>
                   <th scope="col" className="label">2049</th>
                   <th scope="col" className="label">2069</th>
-                  <th scope="col" className="label">Δ</th>
+                  <th scope="col" className="label">Écart</th>
                   <th scope="col" className="label">trajectoire</th>
                 </tr>
               </thead>
@@ -231,16 +221,16 @@ export function Epilogue() {
           </section>
 
           <div className="epi-side">
-            <section className="epi-block" aria-label="Arbitrages rendus">
-              <h4 className="epi-block-title">Arbitrages</h4>
+            <section className="epi-block" aria-label="Votes du mandat">
+              <h4 className="epi-block-title">Votes</h4>
               <div className="epi-stat">
                 <span className="num epi-stat-num">{enacted.length}</span>
-                <span className="label">politiques promulguées</span>
+                <span className="label">dossiers votés</span>
               </div>
               <ul className="epi-tracks">
                 {(["energie", "mobilite", "climat"] as const).map((t) => (
                   <li key={t}>
-                    <span className="label">{TRACK_META[t].code}</span>
+                    <span>{TRACK_META[t].label}</span>
                     <span className="epi-track-bar" aria-hidden="true">
                       <span
                         style={{

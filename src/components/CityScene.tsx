@@ -1,95 +1,56 @@
 import { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import { actions, getState, useSelector, useStore } from "../store/store";
+import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
+import { makeDevelop } from "../city/develop";
+import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
+import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
+import { actions, getState, now, useSelector, useStore, type Destination } from "../store/store";
 import { DISTRICT_FN_LABEL } from "../sim/data";
 import { MAP_METRIC_LABEL, metricValue, rampColor } from "../lib/colors";
-import type { AppState } from "../store/store";
-import type { DistrictState } from "../sim/types";
+import { ContextCard } from "./ContextCard";
 import { fmtPop } from "../lib/format";
 import { HERO } from "../lib/hero";
-import {
-  buildBuildings,
-  BUILDING_BUCKETS,
-  buildConstructionCranes,
-  buildGreenRoofs,
-  buildPortCranes,
-  buildRoads,
-  buildRooftopSolar,
-  hazeGeometry,
-  makeHazeTexture,
-  buildStreetLights,
-  districtGroundGeometry,
-  districtLabelHeight,
-  districtRingGeometry,
-  FLOW_ROUTES,
-  makeBuildingTextures,
-  makeConcreteNormal,
-  makeRoadTexture,
-  makeTurbine,
-  makeWaterNormal,
-  riverGeometry,
-  skyTexture,
-  toWorld,
-  treeGeometry,
-  treeMatrices,
-  TURBINE_SPOTS,
-  TURBINE_TRIGGERS,
-  type Bucket,
-} from "../lib/scene3d";
+import { districtGroundGeometry, districtRingGeometry, hazeGeometry, makeHazeTexture, toWorld } from "../lib/scene3d";
+import { loadCityAssets } from "../city/assets";
+import { makeSky, SUN } from "../city/atmosphere";
+import { City } from "../city/city";
+import { NO_REFLECTION } from "../city/material";
+import { isLand, LABEL_HEIGHT, riverDist } from "../city/plan";
 
-interface GroundEntry {
-  mesh: THREE.Mesh;
-  mat: THREE.MeshStandardMaterial;
-  border: THREE.Mesh;
-  borderMat: THREE.MeshBasicMaterial;
+interface Zone {
   id: string;
-}
-interface Flow {
-  car: THREE.Mesh;
-  line: THREE.Line;
-  pts: THREE.Vector3[];
-}
-interface Turbine {
-  group: THREE.Group;
-  rotor: THREE.Mesh;
+  /** Maillage invisible qui ne sert qu'au survol et au clic. */
+  mesh: THREE.Mesh;
+  ring: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
+  haze: THREE.Points<THREE.BufferGeometry, THREE.PointsMaterial>;
 }
 
-interface SceneCtx {
-  renderer: THREE.WebGLRenderer;
-  scene: THREE.Scene;
-  camera: THREE.PerspectiveCamera;
-  controls: OrbitControls;
-  grounds: GroundEntry[];
-  buildingMats: Record<Bucket, THREE.MeshStandardMaterial>;
-  buildingMeshes: THREE.Mesh[];
-  solarMat: THREE.MeshStandardMaterial;
-  greenRoofMat: THREE.MeshStandardMaterial;
-  craneMat: THREE.MeshStandardMaterial;
-  smog: { id: string; points: THREE.Points; mat: THREE.PointsMaterial }[];
-  treeMesh: THREE.InstancedMesh | null;
-  treeGeo: THREE.BufferGeometry;
-  treeMat: THREE.MeshStandardMaterial;
-  roadMesh: THREE.Mesh | null;
-  lightMesh: THREE.Mesh | null;
-  craneMesh: THREE.Mesh | null;
-  flows: Flow[];
-  turbines: Turbine[];
-  waterNormal: THREE.Texture;
-  raf: number;
-  signature: string;
-  raycaster: THREE.Raycaster;
-}
+const LOAD_TIMEOUT_MS = 45_000;
+const SHADOW_HALF = 96;
+/** En vue de rue, les ombres des passants se recalculent une image sur cinq. */
+const SHADOW_EVERY = 5;
+/** Debattement du point vise, en unites depuis le centre. */
+const LIMIT = { x: 62, z: 48 };
+/** Facteurs de resolution successifs sur une machine lente. */
+const STEPS = [0.8, 0.65];
+/** Duree d'un vol de camera et distance de vue de chaque destination. */
+const FLIGHT_S = 1.5;
+const FAR_CLICK = 46;
+/** Place reservee autour de la fiche contextuelle, en pixels. */
+const CARD = { gap: 28, edge: 16, top: 112, bottom: 108, wide: 720 };
+const RING = { rest: 0xe9e5d9, hover: 0xffffff, selected: 0xf2c14e };
 
 export function CityScene() {
-  const wrapRef = useRef<HTMLDivElement>(null);
   const mountRef = useRef<HTMLDivElement>(null);
   const btnRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
-  const ctxRef = useRef<SceneCtx | null>(null);
   const hoverRef = useRef<string | null>(null);
-  const [hoverId, setHoverId] = useState<string | null>(null);
+  const tipRef = useRef<HTMLDivElement>(null);
+  const cardRef = useRef<HTMLDivElement>(null);
+  const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
 
   const mapMetric = useSelector((s) => s.mapMetric);
+  const layerOn = useSelector((s) => s.layerOn);
   const selected = useSelector((s) => s.selectedDistrict);
   const districts = useStore().projection.byYear[useStore().currentYear].districts;
   const year = useStore().currentYear;
@@ -98,219 +59,101 @@ export function CityScene() {
     const mount = mountRef.current!;
     const width = mount.clientWidth || 800;
     const height = mount.clientHeight || 600;
+    const high = !matchMedia("(pointer: coarse)").matches && innerWidth >= 768;
 
-    const renderer = new THREE.WebGLRenderer({
-      antialias: true,
-      preserveDrawingBuffer: true,
-      powerPreference: "high-performance",
-    });
-    renderer.setPixelRatio(Math.min(2, window.devicePixelRatio));
+    const renderer = new THREE.WebGLRenderer({ antialias: !high, preserveDrawingBuffer: true, powerPreference: "high-performance" });
+    const ratio = Math.min(high ? 1.75 : 1.5, devicePixelRatio);
+    renderer.setPixelRatio(ratio);
     renderer.setSize(width, height);
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.25;
+    renderer.toneMappingExposure = 1.46;
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.autoUpdate = false;
     mount.appendChild(renderer.domElement);
     renderer.domElement.style.display = "block";
     renderer.domElement.setAttribute("aria-hidden", "true");
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x0b0f16);
-    scene.fog = new THREE.Fog(0x0b0f16, 150, 320);
+    scene.fog = new THREE.FogExp2(0xffffff, 0.0021);
+    const sky = makeSky();
+    {
+      const pmrem = new THREE.PMREMGenerator(renderer);
+      const only = new THREE.Scene(), dome = makeSky(true);
+      only.add(dome);
+      scene.environment = pmrem.fromScene(only, 0.01).texture;
+      dome.geometry.dispose();
+      dome.material.dispose();
+      pmrem.dispose();
+    }
+    scene.environmentIntensity = 0.95;
+    scene.add(sky);
 
-    const camera = new THREE.PerspectiveCamera(42, width / height, 0.5, 1000);
-    // Vitrine : caméra rapprochée, zoomée sur le cœur de la ville.
-    if (HERO) camera.position.set(-40, 40, 54);
-    else camera.position.set(-72, 74, 98);
+    const camera = new THREE.PerspectiveCamera(42, width / height, 0.5, 2000);
+    camera.layers.enable(NO_REFLECTION);
+    // Vitrine : camera rapprochee, face au couchant et au barrage.
+    if (HERO) camera.position.set(52, 20, 34);
+    else camera.position.set(-60, 46, 80);
 
-    const pmrem = new THREE.PMREMGenerator(renderer);
-    const sky = skyTexture();
-    scene.environment = pmrem.fromEquirectangular(sky).texture;
-    sky.dispose();
-    pmrem.dispose();
-
-    // Lumiere crepusculaire : soleil rasant chaud
-    const sun = new THREE.DirectionalLight(0xffe0c0, 2.2);
-    sun.position.set(72, 52, 30);
+    const sun = new THREE.DirectionalLight(0xffcf98, 5.6);
+    sun.position.copy(SUN).multiplyScalar(170);
     sun.castShadow = true;
-    sun.shadow.mapSize.set(2048, 2048);
-    sun.shadow.camera.near = 20;
-    sun.shadow.camera.far = 340;
-    const sc = 92;
-    sun.shadow.camera.left = -sc;
-    sun.shadow.camera.right = sc;
-    sun.shadow.camera.top = sc;
-    sun.shadow.camera.bottom = -sc;
-    sun.shadow.bias = -0.0004;
-    sun.shadow.normalBias = 0.6;
-    scene.add(sun);
-    scene.add(new THREE.HemisphereLight(0x7d97b8, 0x201d18, 1.0));
-
-    // Textures procedurales
-    const facades = makeBuildingTextures(renderer);
-    const concreteNormal = makeConcreteNormal(renderer);
-    const roadTex = makeRoadTexture(renderer);
-    const waterNormal = makeWaterNormal(renderer);
-
-    // Sol de base
-    const baseGeo = new THREE.PlaneGeometry(420, 420);
-    baseGeo.rotateX(-Math.PI / 2);
-    const base = new THREE.Mesh(
-      baseGeo,
-      new THREE.MeshStandardMaterial({ color: 0x0c0f12, roughness: 0.98, metalness: 0 }),
-    );
-    base.position.y = -0.05;
-    base.receiveShadow = true;
-    scene.add(base);
-
-    // Fleuve (eau reflechissante animee)
-    const water = new THREE.Mesh(
-      riverGeometry(7),
-      new THREE.MeshStandardMaterial({
-        color: 0x0c1a20,
-        roughness: 0.12,
-        metalness: 0.55,
-        envMapIntensity: 1.05,
-        normalMap: waterNormal,
-        normalScale: new THREE.Vector2(0.32, 0.32),
-      }),
-    );
-    scene.add(water);
-
-    // Sols de quartiers (couche donnee) + contours
-    const st0 = getState();
-    const ys0 = st0.projection.byYear[st0.currentYear];
-    const grounds: GroundEntry[] = [];
-    for (const d of ys0.districts) {
-      const geo = districtGroundGeometry(d.poly);
-      // Socle de terrain : quasi invisible. Les plaques colorees ont
-      // disparu — seuls les batiments portent la donnee. Ce maillage
-      // reste la pour recevoir les ombres et le clic sur le quartier.
-      const mat = new THREE.MeshStandardMaterial({
-        color: new THREE.Color(
-          rampColor(st0.mapMetric, metricValue(d, st0.mapMetric)),
-        ).multiplyScalar(0.05),
-        roughness: 0.98,
-        metalness: 0,
-        normalMap: concreteNormal,
-        normalScale: new THREE.Vector2(0.35, 0.35),
-      });
-      const mesh = new THREE.Mesh(geo, mat);
-      mesh.position.y = 0;
-      mesh.receiveShadow = true;
-      mesh.userData.id = d.id;
-      scene.add(mesh);
-      // Anneau arrondi enveloppant le quartier, centre sur son etiquette.
-      const borderMat = new THREE.MeshBasicMaterial({
-        color: 0xe9e5d9,
-        transparent: true,
-        opacity: 0.24,
-        depthWrite: false,
-        toneMapped: false,
-        side: THREE.DoubleSide,
-      });
-      const border = new THREE.Mesh(districtRingGeometry(d.poly), borderMat);
-      border.position.y = 0.06;
-      scene.add(border);
-      grounds.push({ mesh, mat, border, borderMat, id: d.id });
-    }
-
-    // Une matiere par famille de bâti : reflets, rugosite et eclairage distincts.
-    const MAT_TUNE: Record<
-      Bucket,
-      { rough: number; metal: number; env: number; emi: number; nrm: number }
-    > = {
-      concrete: { rough: 0.82, metal: 0.02, env: 0.35, emi: 0.2, nrm: 0.9 },
-      glass: { rough: 0.16, metal: 0.5, env: 1.0, emi: 0.5, nrm: 0.5 },
-      brick: { rough: 0.92, metal: 0.0, env: 0.28, emi: 0.16, nrm: 1.0 },
-      industrial: { rough: 0.88, metal: 0.18, env: 0.32, emi: 0.12, nrm: 0.85 },
-      dark: { rough: 0.78, metal: 0.06, env: 0.3, emi: 0.16, nrm: 0.9 },
+    sun.shadow.mapSize.setScalar(high ? 4096 : 2048);
+    Object.assign(sun.shadow.camera, { near: 10, far: 360, left: -SHADOW_HALF, right: SHADOW_HALF, top: SHADOW_HALF, bottom: -SHADOW_HALF });
+    sun.shadow.bias = -0.0006;
+    sun.shadow.normalBias = 0.05;
+    /** Resserre la carte d'ombre sur ce que la camera regarde : large vue d'avion, fine dans la rue. */
+    const aim = { at: new THREE.Vector3(1e6, 0, 0), half: 0, tick: 0 };
+    const look = new THREE.Vector3();
+    const aimShadow = () => {
+      camera.getWorldDirection(look);
+      const reach = Math.min(90, look.y < -0.02 ? camera.position.y / -look.y : 90);
+      const near = reach < 34 && camera.position.y < 24;
+      const half = near ? 26 : camera.position.y < 60 && reach < 70 ? 62 : SHADOW_HALF;
+      look.multiplyScalar(half === SHADOW_HALF ? 0 : reach).add(half === SHADOW_HALF ? new THREE.Vector3() : camera.position).setY(0);
+      if (half !== aim.half || look.distanceTo(aim.at) > half * 0.22) {
+        aim.half = half;
+        aim.at.copy(look);
+        sun.target.position.copy(look);
+        sun.target.updateMatrixWorld();
+        sun.position.copy(SUN).multiplyScalar(170).add(look);
+        Object.assign(sun.shadow.camera, { left: -half, right: half, top: half, bottom: -half });
+        sun.shadow.camera.updateProjectionMatrix();
+        sun.shadow.normalBias = half * 0.0004;
+        renderer.shadowMap.needsUpdate = true;
+      } else if (near && ++aim.tick % SHADOW_EVERY === 0) renderer.shadowMap.needsUpdate = true;
     };
-    const buildingMats = {} as Record<Bucket, THREE.MeshStandardMaterial>;
-    for (const b of BUILDING_BUCKETS) {
-      const t = MAT_TUNE[b];
-      buildingMats[b] = new THREE.MeshStandardMaterial({
-        vertexColors: true,
-        map: facades[b].albedo,
-        normalMap: facades[b].normal,
-        normalScale: new THREE.Vector2(t.nrm, t.nrm),
-        emissiveMap: facades[b].emissive,
-        emissive: new THREE.Color(0xffcf92),
-        emissiveIntensity: t.emi,
-        roughness: t.rough,
-        metalness: t.metal,
-        envMapIntensity: t.env,
-      });
-    }
+    scene.add(sun, sun.target, new THREE.HemisphereLight(0xa9c4e6, 0x3a352c, 0.55));
 
-    const treeMat = new THREE.MeshStandardMaterial({
-      vertexColors: true,
-      roughness: 0.92,
-      metalness: 0,
-    });
-    const treeGeo = treeGeometry();
-
-    // Routes + lampadaires + grues (statiques)
-    const roadMesh = new THREE.Mesh(
-      buildRoads(ys0.districts),
-      new THREE.MeshStandardMaterial({
-        map: roadTex,
-        roughness: 0.85,
-        metalness: 0.05,
-      }),
-    );
-    roadMesh.receiveShadow = true;
-    scene.add(roadMesh);
-
-    const lightMesh = new THREE.Mesh(
-      buildStreetLights(ys0.districts),
-      new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false }),
-    );
-    scene.add(lightMesh);
-
-    const craneMesh = new THREE.Mesh(
-      buildPortCranes(ys0.districts),
-      new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, metalness: 0.35 }),
-    );
-    craneMesh.castShadow = true;
-    scene.add(craneMesh);
-
-    // Brume de pollution : un semis de particules diffuses par quartier,
-    // etage dans le volume d'air. Un nuage de points donne la profondeur
-    // qu'un plan a plat ne peut pas rendre.
     const hazeTex = makeHazeTexture();
-    const smogLayers: {
-      id: string;
-      points: THREE.Points;
-      mat: THREE.PointsMaterial;
-    }[] = [];
-    for (const d of ys0.districts) {
-      const mat = new THREE.PointsMaterial({
-        map: hazeTex,
-        color: 0xb08466,
-        size: 15,
-        sizeAttenuation: true,
-        transparent: true,
-        opacity: 0,
-        depthWrite: false,
-        toneMapped: false,
-      });
-      const points = new THREE.Points(hazeGeometry(d.poly), mat);
-      points.visible = false;
-      points.renderOrder = 2;
-      scene.add(points);
-      smogLayers.push({ id: d.id, points, mat });
-    }
+    const zones: Zone[] = getState().projection.byYear[getState().currentYear].districts.map((d) => {
+      const mesh = new THREE.Mesh(districtGroundGeometry(d.poly), new THREE.MeshBasicMaterial());
+      mesh.visible = false;
+      mesh.userData.id = d.id;
+      const geo = districtRingGeometry(d.poly, 1.015, 0.16);
+      dropOffshore(geo);
+      const ring = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: RING.rest, transparent: true, depthWrite: false, side: THREE.DoubleSide }));
+      ring.position.y = 0.07;
+      const haze = new THREE.Points(
+        hazeGeometry(d.poly),
+        new THREE.PointsMaterial({ map: hazeTex, color: 0x9c6a48, size: 15, transparent: true, opacity: 0, depthWrite: false }),
+      );
+      haze.renderOrder = 2;
+      scene.add(mesh, ring, haze);
+      return { id: d.id, mesh, ring, haze };
+    });
 
     const controls = new OrbitControls(camera, renderer.domElement);
-    controls.target.set(0, 5, 4);
+    controls.target.set(HERO ? -6 : 0, HERO ? 5 : 3, HERO ? -6 : 4);
     controls.enableDamping = true;
     controls.dampingFactor = 0.08;
-    controls.enablePan = false;
-    controls.minDistance = HERO ? 30 : 58;
-    controls.maxDistance = 195;
+    controls.screenSpacePanning = false;
+    controls.zoomToCursor = true;
+    controls.zoomSpeed = 1.4;
+    controls.minDistance = 2.2;
+    controls.maxDistance = 175;
     controls.minPolarAngle = 0.15;
-    controls.maxPolarAngle = 1.32;
+    controls.maxPolarAngle = 1.42;
     controls.rotateSpeed = 0.7;
     // Vitrine : la ville tourne doucement toute seule, tout en restant saisissable.
     if (HERO) {
@@ -319,236 +162,196 @@ export function CityScene() {
     }
     controls.update();
 
-    const ctx: SceneCtx = {
-      renderer,
-      scene,
-      camera,
-      controls,
-      grounds,
-      buildingMats,
-      buildingMeshes: [],
-      solarMat: new THREE.MeshStandardMaterial({
-        vertexColors: true,
-        roughness: 0.22,
-        metalness: 0.65,
-        envMapIntensity: 1.1,
-      }),
-      greenRoofMat: new THREE.MeshStandardMaterial({
-        vertexColors: true,
-        roughness: 0.95,
-        metalness: 0,
-      }),
-      craneMat: new THREE.MeshStandardMaterial({
-        vertexColors: true,
-        roughness: 0.6,
-        metalness: 0.3,
-      }),
-      smog: smogLayers,
-      treeMesh: null,
-      treeGeo,
-      treeMat,
-      roadMesh,
-      lightMesh,
-      craneMesh,
-      flows: [],
-      turbines: [],
-      waterNormal,
-      raf: 0,
-      signature: "",
-      raycaster: new THREE.Raycaster(),
-    };
-    ctxRef.current = ctx;
+    const composer = high ? new EffectComposer(renderer, new THREE.WebGLRenderTarget(width * ratio, height * ratio, { type: THREE.HalfFloatType, samples: 2 })) : null;
+    composer?.setPixelRatio(ratio);
+    composer?.setSize(width, height);
+    composer?.addPass(new RenderPass(scene, camera));
+    const bloom = new UnrealBloomPass(new THREE.Vector2(width / 2, height / 2), 0.16, 0.5, 1.0);
+    // Halo large et faible : la moitie de la definition ne se voit pas.
+    const fullBloom = bloom.setSize.bind(bloom);
+    bloom.setSize = (w, h) => fullBloom(w / 2, h / 2);
+    composer?.addPass(bloom);
+    composer?.addPass(makeDevelop());
 
-    const rebuild = (yearState: { districts: DistrictState[] }, active: string[]) => {
-      for (const m of ctx.buildingMeshes) {
-        scene.remove(m);
-        m.geometry.dispose();
-      }
-      ctx.buildingMeshes = [];
-      const metric = getState().mapMetric;
-      const tint: Record<string, THREE.Color> = {};
-      for (const d of yearState.districts)
-        tint[d.id] = new THREE.Color(rampColor(metric, metricValue(d, metric)));
-      const { geoms, roofs } = buildBuildings(yearState.districts, tint);
-      for (const b of BUILDING_BUCKETS) {
-        const g = geoms[b];
-        if (g.attributes.position.count === 0) {
-          g.dispose();
-          continue;
-        }
-        const m = new THREE.Mesh(g, ctx.buildingMats[b]);
-        m.castShadow = true;
-        m.receiveShadow = true;
-        scene.add(m);
-        ctx.buildingMeshes.push(m);
-      }
-
-      // — Calques de transformation pilotes par la simulation —
-      const st = getState();
-      const ind = st.projection.byYear[st.currentYear].indicators;
-      const baseline = st.projection.timeline[0].districts;
-      const greeneryBy: Record<string, number> = {};
-      for (const d of yearState.districts) greeneryBy[d.id] = d.greenery;
-
-      const layers: [THREE.BufferGeometry, THREE.Material, boolean][] = [
-        [buildRooftopSolar(roofs, ind.energy), ctx.solarMat, false],
-        [buildGreenRoofs(roofs, greeneryBy), ctx.greenRoofMat, false],
-        [
-          buildConstructionCranes(yearState.districts, baseline),
-          ctx.craneMat,
-          true,
-        ],
-      ];
-      for (const [g, mat, shadow] of layers) {
-        if (g.attributes.position.count === 0) {
-          g.dispose();
-          continue;
-        }
-        const m = new THREE.Mesh(g, mat);
-        m.castShadow = shadow;
-        scene.add(m);
-        ctx.buildingMeshes.push(m);
-      }
-
-      // voile de pollution : opacite suivant la pollution du quartier
-      for (const sm of ctx.smog) {
-        const d = yearState.districts.find((x) => x.id === sm.id);
-        const p = d ? Math.max(0, (d.pollution - 42) / 58) : 0;
-        sm.points.visible = p > 0.05;
-        sm.mat.opacity = 0.1 + p * 0.55;
-        sm.mat.size = 12 + p * 9;
-      }
-
-      if (ctx.treeMesh) {
-        scene.remove(ctx.treeMesh);
-        ctx.treeMesh.dispose();
-      }
-      const { matrices, colors } = treeMatrices(yearState.districts);
-      const inst = new THREE.InstancedMesh(treeGeo, treeMat, Math.max(1, matrices.length));
-      inst.castShadow = true;
-      for (let i = 0; i < matrices.length; i++) {
-        inst.setMatrixAt(i, matrices[i]);
-        inst.setColorAt(i, colors[i]);
-      }
-      inst.count = matrices.length;
-      inst.instanceMatrix.needsUpdate = true;
-      if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
-      scene.add(inst);
-      ctx.treeMesh = inst;
-
-      // Flux (rames / barges)
-      for (const f of ctx.flows) {
-        scene.remove(f.car);
-        scene.remove(f.line);
-        f.car.geometry.dispose();
-        f.line.geometry.dispose();
-      }
-      ctx.flows = [];
-      const byId = Object.fromEntries(yearState.districts.map((d) => [d.id, d]));
-      for (const [decId, route] of Object.entries(FLOW_ROUTES)) {
-        if (!active.includes(decId)) continue;
-        const ds = route.map((id) => byId[id]).filter(Boolean) as DistrictState[];
-        if (ds.length < 2) continue;
-        const pts = ds.map((d) => {
-          const [x, z] = toWorld(d.center[0], d.center[1]);
-          return new THREE.Vector3(x, 2.4, z);
-        });
-        const color = new THREE.Color(
-          decId.startsWith("cli-") ? 0xb07fb8 : 0x8fd0e6,
-        );
-        const line = new THREE.Line(
-          new THREE.BufferGeometry().setFromPoints(pts),
-          new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.4 }),
-        );
-        scene.add(line);
-        const car = new THREE.Mesh(
-          new THREE.BoxGeometry(3.4, 1.2, 1.4),
-          new THREE.MeshBasicMaterial({ color, toneMapped: false }),
-        );
-        scene.add(car);
-        ctx.flows.push({ car, line, pts });
-      }
-
-      // Eoliennes offshore (si champ eolien actif)
-      const wantTurbines = TURBINE_TRIGGERS.some((t) => active.includes(t));
-      if (wantTurbines && ctx.turbines.length === 0) {
-        for (const [nx, ny] of TURBINE_SPOTS) {
-          const t = makeTurbine();
-          const [x, z] = toWorld(nx, ny);
-          t.group.position.set(x, 0, z);
-          scene.add(t.group);
-          ctx.turbines.push(t);
-        }
-      } else if (!wantTurbines && ctx.turbines.length > 0) {
-        for (const t of ctx.turbines) scene.remove(t.group);
-        ctx.turbines = [];
-      }
-    };
+    let city: City | null = null;
+    let signature = "";
+    const pace = { frames: 0, spent: 0, level: 0 };
+    let raf = 0;
+    const abort = new AbortController();
+    const timeout = setTimeout(() => abort.abort(), LOAD_TIMEOUT_MS);
+    let gone = false;
+    loadCityAssets(renderer.capabilities.getMaxAnisotropy(), abort.signal)
+      .then((assets) => {
+        if (gone) return;
+        const s = getState();
+        city = new City(assets, s.projection.byYear[s.currentYear].districts, { high }, new THREE.Vector2(width * ratio * 0.45, height * ratio * 0.45));
+        city.uniforms.uTintAmount.value = city.uniforms.uWash.value = 0;
+        scene.add(city.group);
+        actions.setBuildings(city.sites.buildings);
+        setStatus("ready");
+      })
+      .catch((e: unknown) => {
+        if (gone) return;
+        console.error("Chargement de la maquette :", e);
+        setStatus("error");
+      })
+      .finally(() => clearTimeout(timeout));
 
     const clock = new THREE.Clock();
-    const tmpColor = new THREE.Color();
     const proj = new THREE.Vector3();
+    const raycaster = new THREE.Raycaster();
 
-    const frame = (manual: boolean) => {
+    // — Vol de camera —
+    let flownId = getState().flight?.id ?? 0, hoverB: string | null = null;
+    let flight: { p0: THREE.Vector3; t0: THREE.Vector3; p1: THREE.Vector3; t1: THREE.Vector3; k: number } | null = null;
+    const goal = (to: Destination): [THREE.Vector3, THREE.Vector3] | null => {
+      const t = new THREE.Vector3(), from = camera.position.clone().sub(controls.target);
+      const azimuth = Math.atan2(from.x, from.z);
+      const orbit = (at: THREE.Vector3, dist: number, polar: number): [THREE.Vector3, THREE.Vector3] => [at.clone().add(new THREE.Vector3().setFromSphericalCoords(dist, polar, azimuth)), at];
+      if ("building" in to) {
+        const h = city?.sites.anchor(to.building, t);
+        if (h == null) return null;
+        t.y = Math.min(12, h * 0.5);
+        return orbit(t, Math.max(9, h * 2.6 + 6), 1.12);
+      }
+      if ("district" in to) {
+        const d = getState().projection.timeline[0].districts.find((x) => x.id === to.district);
+        if (!d) return null;
+        const [x, z] = toWorld(d.center[0], d.center[1]);
+        return orbit(t.set(x, 1, z), 38, 1.02);
+      }
+      if (to.level === "ville") return [new THREE.Vector3(-60, 46, 80), new THREE.Vector3(0, 3, 4)];
+      if (to.level === "quartier") return orbit(controls.target.clone().setY(1), 30, 1.05);
+      // Rue : on se pose dans l'axe de l'avenue la plus proche du point vise.
+      let best = Infinity, a = t, b = t;
+      for (const { pts } of city?.plan.avenues ?? [])
+        for (let i = 0; i < pts.length - 5; i++) {
+          const d = pts[i].distanceTo(controls.target);
+          if (d < best && riverDist(pts[i].x, pts[i].z) > 3) (best = d), (a = pts[i]), (b = pts[i + 4]);
+        }
+      if (best === Infinity) return null;
+      const ahead = b.clone().sub(a).setY(0).normalize();
+      return [a.clone().add(new THREE.Vector3(-ahead.z * 0.9, 0.62, ahead.x * 0.9)), a.clone().addScaledVector(ahead, 4).setY(0.75)];
+    };
+    const fly = (dt: number, instant: boolean) => {
+      const want = getState().flight;
+      if (city && want && want.id !== flownId) {
+        flownId = want.id;
+        const g = goal(want.to);
+        if (g) flight = { p0: camera.position.clone(), t0: controls.target.clone(), p1: g[0], t1: g[1], k: 0 };
+      }
+      if (!flight) return;
+      flight.k = instant ? 1 : Math.min(1, flight.k + dt / FLIGHT_S);
+      const e = flight.k < 0.5 ? 4 * flight.k ** 3 : 1 - (-2 * flight.k + 2) ** 3 / 2;
+      camera.position.lerpVectors(flight.p0, flight.p1, e);
+      controls.target.lerpVectors(flight.t0, flight.t1, e);
+      if (flight.k === 1) flight = null;
+    };
+    const stopFlight = () => (flight = null);
+    controls.addEventListener("start", stopFlight);
+
+    // — Fiche contextuelle : posee a cote de l'immeuble ou du quartier designe —
+    const top = new THREE.Vector3();
+    const placeCard = (w: number, h: number) => {
+      const card = cardRef.current;
+      if (!card) return;
+      if (w < CARD.wide) {
+        card.style.transform = "";
+        return;
+      }
+      const s = getState();
+      let seen = false;
+      if (s.selectedBuilding) seen = city?.sites.anchor(s.selectedBuilding, top) != null;
+      else if (s.selectedDistrict) {
+        const d = s.projection.timeline[0].districts.find((x) => x.id === s.selectedDistrict);
+        if (d) {
+          const [x, z] = toWorld(d.center[0], d.center[1]);
+          top.set(x, LABEL_HEIGHT[d.fn], z);
+          seen = true;
+        }
+      }
+      if (!seen) return;
+      top.project(camera);
+      const x = (top.x * 0.5 + 0.5) * w, y = (-top.y * 0.5 + 0.5) * h, cw = card.offsetWidth, ch = card.offsetHeight;
+      const span = s.selectedBuilding ? city?.sites.span(s.selectedBuilding, camera) : null;
+      const from = span ? (span[0] * 0.5 + 0.5) * w : x, to = span ? (span[1] * 0.5 + 0.5) * w : x;
+      const right = to + CARD.gap + cw + CARD.edge < w || from < w - to;
+      const left = right ? to + CARD.gap : from - CARD.gap - cw;
+      card.style.transform = `translate(${Math.round(THREE.MathUtils.clamp(left, CARD.edge, Math.max(CARD.edge, w - cw - CARD.edge)))}px, ${Math.round(THREE.MathUtils.clamp(y - 40, CARD.top, Math.max(CARD.top, h - ch - CARD.bottom)))}px)`;
+    };
+
+    const syncState = () => {
       const s = getState();
       const ys = s.projection.byYear[s.currentYear];
-      const t = clock.getElapsedTime();
-      // Seules les politiques deja promulguees a l'annee courante sont
-      // visibles : une ligne votee en 2060 n'existe pas en 2049.
-      const activeNow = s.enacted
-        .filter((e) => e.year <= s.currentYear)
-        .map((e) => e.decisionId);
-      const sig = `${s.currentYear}|${s.mapMetric}|${activeNow.join(",")}`;
-      if (sig !== ctx.signature) {
-        ctx.signature = sig;
-        rebuild(ys, activeNow);
+      // Seules les politiques deja promulguees a l'annee courante sont visibles.
+      const active = s.enacted.filter((e) => e.year <= s.currentYear).map((e) => e.decisionId);
+      const sig = `${s.currentYear}|${s.mapMetric}|${active.join(",")}`;
+      if (city && sig !== signature) {
+        signature = sig;
+        city.setTargets({ districts: ys.districts, baseline: s.projection.timeline[0].districts, indicators: ys.indicators, active, metric: s.mapMetric });
       }
-      for (const g of ctx.grounds) {
+      if (city) {
+        const want = s.layerOn && !HERO, u = city.uniforms;
+        u.uTintAmount.value += ((want ? 0.5 : 0) - u.uTintAmount.value) * 0.12;
+        u.uWash.value += ((want ? 0.1 : 0) - u.uWash.value) * 0.12;
+        city.sites.set(s.works, now(s), s.selectedBuilding && s.preview ? { id: s.selectedBuilding, kind: s.preview } : null);
+        city.sites.highlight(hoverB, s.selectedBuilding);
+      }
+      zones.forEach((g, i) => {
         const d = ys.districts.find((x) => x.id === g.id)!;
-        tmpColor.set(rampColor(s.mapMetric, metricValue(d, s.mapMetric))).multiplyScalar(0.05);
-        g.mat.color.lerp(tmpColor, manual ? 1 : 0.15);
-        const isSel = s.selectedDistrict === g.id;
-        const isHov = hoverRef.current === g.id;
-        g.mat.emissive.copy(g.mat.color);
-        g.mat.emissiveIntensity = isSel ? 1.6 : isHov ? 0.8 : 0.1;
-        g.borderMat.color.set(isSel ? 0xf2c14e : isHov ? 0xffffff : 0xe9e5d9);
-        g.borderMat.opacity = isSel ? 0.95 : isHov ? 0.62 : 0.22;
+        const isSel = s.selectedDistrict === g.id, isHov = hoverRef.current === g.id;
+        g.ring.material.color.set(isSel ? RING.selected : isHov ? RING.hover : HERO ? RING.rest : rampColor(s.mapMetric, metricValue(d, s.mapMetric)));
+        g.ring.material.opacity = isSel ? 0.95 : isHov ? 0.6 : s.layerOn && !HERO ? 0.8 : 0;
+        // Vu de pres, le trace du quartier deviendrait une bande au sol.
+        g.ring.material.opacity *= THREE.MathUtils.smoothstep(camera.position.distanceTo(controls.target), 30, 60);
+        g.ring.visible = g.ring.material.opacity > 0;
+        if (city) city.ground.focus.value[i] = isSel ? 2 : isHov ? 1 : 0;
+        const p = Math.max(0, (d.pollution - 45) / 55);
+        g.haze.visible = p > 0.05;
+        g.haze.material.opacity = p * 0.34;
+      });
+      return { s, ys };
+    };
+
+    const frame = (manual: boolean, step?: number) => {
+      const { s, ys } = syncState();
+      const dt = step ?? Math.min(0.1, clock.getDelta());
+      if (city) {
+        if (city.settling) renderer.shadowMap.needsUpdate = true;
+        city.update(dt, s.reducedMotion, manual || s.reducedMotion);
+        if (city.sites.update(dt, manual || s.reducedMotion)) renderer.shadowMap.needsUpdate = true;
       }
-      if (!s.reducedMotion) {
-        for (const f of ctx.flows) {
-          const seg = f.pts.length - 1;
-          const prog = ((t / 5) % 1) * seg;
-          const si = Math.min(seg - 1, Math.floor(prog));
-          const u = prog - si;
-          f.car.position.lerpVectors(f.pts[si], f.pts[si + 1], u);
-          f.car.position.y = 2.4;
-          const dir = f.pts[si + 1].clone().sub(f.pts[si]);
-          f.car.rotation.y = Math.atan2(dir.x, dir.z);
-        }
-        for (const tb of ctx.turbines) tb.rotor.rotation.z = t * 1.3;
-        // la brume derive et respire lentement
-        for (let i = 0; i < ctx.smog.length; i++) {
-          const sm = ctx.smog[i];
-          if (!sm.points.visible) continue;
-          sm.points.rotation.y = t * 0.012 + i;
-          sm.points.position.y = Math.sin(t * 0.18 + i * 1.7) * 1.4;
-        }
-        ctx.waterNormal.offset.set(t * 0.02, t * 0.012);
+      fly(dt, manual || s.reducedMotion);
+      controls.autoRotate = HERO && !s.reducedMotion;
+      controls.update();
+      {
+        const t = controls.target, d = camera.position.distanceTo(t);
+        const kx = THREE.MathUtils.clamp(t.x, -LIMIT.x, LIMIT.x) - t.x, ky = THREE.MathUtils.clamp(t.y, 0.3, 14) - t.y, kz = THREE.MathUtils.clamp(t.z, -LIMIT.z, LIMIT.z) - t.z;
+        t.add(look.set(kx, ky, kz));
+        camera.position.add(look.set(kx, ky, kz));
+        controls.maxPolarAngle = THREE.MathUtils.lerp(1.53, 1.36, THREE.MathUtils.smoothstep(d, 8, 70));
+        camera.near = THREE.MathUtils.clamp(d * 0.03, 0.05, 0.6);
+        camera.updateProjectionMatrix();
+        city?.focusOn(camera.position);
+        aimShadow();
       }
-      ctx.controls.update();
-      ctx.renderer.render(ctx.scene, ctx.camera);
+      if (composer) composer.render(dt);
+      else renderer.render(scene, camera);
 
       // — Etiquettes de quartier —
       // Ancrees au-dessus de la silhouette bâtie, au droit du centroide.
       // On ne les recadre PAS de force : une etiquette plaquee au bord
       // ne designerait plus rien. Hors champ, on la masque.
-      const w = ctx.renderer.domElement.clientWidth;
-      const h = ctx.renderer.domElement.clientHeight;
+      const w = renderer.domElement.clientWidth;
+      const h = renderer.domElement.clientHeight;
+      placeCard(w, h);
       const placed: { x: number; y: number }[] = [];
+      // De pres, les noms de quartier laissent la place aux immeubles.
+      const labels = camera.position.distanceTo(controls.target) > 34;
       const marked = ys.districts
         .map((d) => {
           const [x, z] = toWorld(d.center[0], d.center[1]);
-          proj.set(x, districtLabelHeight(d), z).project(ctx.camera);
+          proj.set(x, LABEL_HEIGHT[d.fn], z).project(camera);
           return {
             d,
             sx: (proj.x * 0.5 + 0.5) * w,
@@ -564,6 +367,7 @@ export function CityScene() {
         if (!btn) continue;
         const inFrame =
           m.depth < 1 &&
+          labels &&
           m.sx > 44 &&
           m.sx < w - 44 &&
           m.sy > 12 &&
@@ -586,50 +390,51 @@ export function CityScene() {
       }
     };
 
-    const loop = () => {
-      frame(false);
-      ctx.raf = requestAnimationFrame(loop);
+    // Resolution adaptee : un cran de moins tant que la cadence reste sous 40 images/s.
+    const adapt = (ms: number) => {
+      if (!city || document.hidden || ms > 400 || pace.level >= STEPS.length) return;
+      pace.frames++;
+      pace.spent += ms;
+      if (pace.frames < 50) return;
+      if (pace.spent / pace.frames > 25) {
+        const r = ratio * STEPS[pace.level++];
+        renderer.setPixelRatio(r);
+        composer?.setPixelRatio(r);
+      }
+      pace.frames = pace.spent = 0;
     };
-    ctx.raf = requestAnimationFrame(loop);
+    let last = 0;
+    const loop = (now: number) => {
+      adapt(now - last);
+      last = now;
+      frame(false);
+      raf = requestAnimationFrame(loop);
+    };
+    raf = requestAnimationFrame(loop);
 
     if (import.meta.env.DEV) {
-      (window as any).__nexusRender = (n = 1) => {
-        for (let i = 0; i < n; i++) frame(true);
+      (window as any).__nexusRender = (n = 1, step = 1 / 60) => {
+        for (let i = 0; i < n; i++) frame(true, step);
       };
-      (window as any).__nexusStats = () => ({
-        objets: ctx.scene.children.length,
-        maillesBati: ctx.buildingMeshes.length,
-        triangles: ctx.renderer.info.render.triangles,
-        appels: ctx.renderer.info.render.calls,
-        smogVisible: ctx.smog.filter((s) => s.points.visible).length,
-        arbres: ctx.treeMesh?.count ?? 0,
-        eoliennes: ctx.turbines.length,
-        flux: ctx.flows.length,
-      });
+      (window as any).__nexusStats = () => {
+        renderer.info.autoReset = false;
+        renderer.info.reset();
+        frame(true, 0);
+        const { triangles, calls } = renderer.info.render;
+        renderer.info.autoReset = true;
+        return { triangles, appels: calls, ...city?.stats() };
+      };
+      (window as any).__nexusView = (p: number[], t: number[]) => {
+        controls.minDistance = 0.5;
+        camera.position.fromArray(p);
+        controls.target.fromArray(t);
+        controls.update();
+      };
       (window as any).__nexusProject = (x: number, y: number, z: number) => {
-        const v = new THREE.Vector3(x, y, z).project(ctx.camera);
-        const el = ctx.renderer.domElement;
-        const r = el.getBoundingClientRect();
-        return {
-          x: r.left + (v.x * 0.5 + 0.5) * r.width,
-          y: r.top + (-v.y * 0.5 + 0.5) * r.height,
-        };
+        const v = new THREE.Vector3(x, y, z).project(camera);
+        const r = renderer.domElement.getBoundingClientRect();
+        return { x: r.left + (v.x * 0.5 + 0.5) * r.width, y: r.top + (-v.y * 0.5 + 0.5) * r.height };
       };
-      // Controle d'alignement : le socle et l'anneau d'un meme quartier
-      // doivent partager le meme centre.
-      (window as any).__nexusAlign = () =>
-        ctx.grounds.map((g) => {
-          g.mesh.geometry.computeBoundingBox();
-          g.border.geometry.computeBoundingBox();
-          const a = g.mesh.geometry.boundingBox!.getCenter(new THREE.Vector3());
-          const b = g.border.geometry.boundingBox!.getCenter(new THREE.Vector3());
-          return {
-            id: g.id,
-            socle: [Math.round(a.x), Math.round(a.z)],
-            anneau: [Math.round(b.x), Math.round(b.z)],
-            ecart: Math.round(Math.hypot(a.x - b.x, a.z - b.z)),
-          };
-        });
     }
 
     const ro = new ResizeObserver(() => {
@@ -639,6 +444,7 @@ export function CityScene() {
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
+      composer?.setSize(w, h);
     });
     ro.observe(mount);
 
@@ -646,22 +452,34 @@ export function CityScene() {
     let downX = 0,
       downY = 0,
       downT = 0;
-    const pick = (clientX: number, clientY: number): string | null => {
+    const pick = (clientX: number, clientY: number): { building: string | null; district: string | null } => {
       const rect = renderer.domElement.getBoundingClientRect();
       ndc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
       ndc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
-      ctx.raycaster.setFromCamera(ndc, camera);
-      const hits = ctx.raycaster.intersectObjects(ctx.grounds.map((g) => g.mesh), false);
-      return hits.length ? (hits[0].object.userData.id as string) : null;
+      raycaster.setFromCamera(ndc, camera);
+      const building = HERO ? null : (city?.sites.pick(raycaster.ray) ?? null);
+      if (building) return { building, district: null };
+      const hits = raycaster.intersectObjects(zones.map((g) => g.mesh), false);
+      return { building: null, district: hits.length ? (hits[0].object.userData.id as string) : null };
     };
     const onMove = (e: PointerEvent) => {
       if (e.buttons !== 0) return;
-      const id = pick(e.clientX, e.clientY);
-      if (id !== hoverRef.current) {
-        hoverRef.current = id;
-        setHoverId(id);
-        renderer.domElement.style.cursor = id ? "pointer" : "grab";
+      const hit = pick(e.clientX, e.clientY);
+      hoverB = hit.building;
+      hoverRef.current = hit.district;
+      renderer.domElement.style.cursor = hit.building || hit.district ? "pointer" : "grab";
+      const tip = tipRef.current;
+      if (!tip) return;
+      const b = hit.building && hit.building !== getState().selectedBuilding ? getState().buildings.find((x) => x.id === hit.building) : null;
+      tip.hidden = !b || e.pointerType === "touch";
+      if (b) {
+        tip.textContent = `${b.name}, ${b.type.toLowerCase()}`;
+        tip.style.transform = `translate(${e.offsetX + 16}px, ${e.offsetY + 18}px)`;
       }
+    };
+    const onLeave = () => {
+      hoverB = hoverRef.current = null;
+      if (tipRef.current) tipRef.current.hidden = true;
     };
     const onDown = (e: PointerEvent) => {
       downX = e.clientX;
@@ -670,40 +488,53 @@ export function CityScene() {
     };
     const onUp = (e: PointerEvent) => {
       if (Math.hypot(e.clientX - downX, e.clientY - downY) < 5 && performance.now() - downT < 400) {
-        const id = pick(e.clientX, e.clientY);
-        if (id) actions.selectDistrict(id);
+        const hit = pick(e.clientX, e.clientY);
+        if (tipRef.current) tipRef.current.hidden = true;
+        if (hit.building) actions.selectBuilding(hit.building, camera.position.distanceTo(controls.target) > FAR_CLICK);
+        else if (hit.district) actions.selectDistrict(hit.district);
+        else actions.selectBuilding(null);
       }
     };
     const el = renderer.domElement;
     el.addEventListener("pointermove", onMove);
+    el.addEventListener("pointerleave", onLeave);
     el.addEventListener("pointerdown", onDown);
     el.addEventListener("pointerup", onUp);
 
     return () => {
-      cancelAnimationFrame(ctx.raf);
+      gone = true;
+      abort.abort();
+      clearTimeout(timeout);
+      cancelAnimationFrame(raf);
       ro.disconnect();
       el.removeEventListener("pointermove", onMove);
+      el.removeEventListener("pointerleave", onLeave);
       el.removeEventListener("pointerdown", onDown);
+      controls.removeEventListener("start", stopFlight);
       el.removeEventListener("pointerup", onUp);
       controls.dispose();
-      renderer.dispose();
-      for (const b of BUILDING_BUCKETS) {
-        facades[b].albedo.dispose();
-        facades[b].normal.dispose();
-        facades[b].emissive.dispose();
+      city?.dispose();
+      for (const z of zones) {
+        z.mesh.geometry.dispose();
+        (z.mesh.material as THREE.Material).dispose();
+        z.ring.geometry.dispose();
+        z.ring.material.dispose();
+        z.haze.geometry.dispose();
+        z.haze.material.dispose();
       }
-      [concreteNormal, roadTex, waterNormal].forEach((t) => t.dispose());
-      scene.traverse((o) => (o as any).geometry?.dispose?.());
+      hazeTex.dispose();
+      sky.geometry.dispose();
+      sky.material.dispose();
+      scene.environment?.dispose();
+      composer?.dispose();
+      renderer.dispose();
       if (mount.contains(renderer.domElement)) mount.removeChild(renderer.domElement);
-      ctxRef.current = null;
     };
   }, []);
 
-  const hovered = districts.find((d) => d.id === hoverId);
-
   return (
-    <section className="citymap" aria-label={`Maquette 3D de Meridienne, annee ${year}`}>
-      <div className="citymap-frame" ref={wrapRef}>
+    <section className="citymap" aria-label={`Maquette 3D de Méridienne, année ${year}`}>
+      <div className="citymap-frame">
         <div className="scene3d-mount" ref={mountRef} />
         <div className="citymap-hit" role="group" aria-label="Quartiers">
           {districts.map((d) => (
@@ -714,14 +545,15 @@ export function CityScene() {
                 else btnRefs.current.delete(d.id);
               }}
               className={`district-hit district-hit-3d ${selected === d.id ? "is-selected" : ""}`}
-              onClick={() => actions.selectDistrict(d.id)}
+              onClick={() => {
+                actions.selectDistrict(d.id);
+                actions.flyTo({ district: d.id });
+              }}
               onFocus={() => {
                 hoverRef.current = d.id;
-                setHoverId(d.id);
               }}
               onBlur={() => {
                 hoverRef.current = null;
-                setHoverId(null);
               }}
               aria-pressed={selected === d.id}
               aria-label={`${d.name}, ${DISTRICT_FN_LABEL[d.fn]}, ${fmtPop(
@@ -730,78 +562,32 @@ export function CityScene() {
                 metricValue(d, mapMetric) * 100,
               )} sur 100`}
             >
-              <span className="district-hit-label">{d.name}</span>
+              <span className="district-hit-label">
+                {d.name}
+                {layerOn && <b style={{ background: rampColor(mapMetric, metricValue(d, mapMetric)) }}>{Math.round(metricValue(d, mapMetric) * 100)}</b>}
+              </span>
             </button>
           ))}
         </div>
-        <MapLegend metric={mapMetric} />
-        <MetricSwitch metric={mapMetric} />
-        <p className="scene-hint label" aria-hidden="true">
-          glisser : pivoter · molette : zoom · clic : quartier
-        </p>
-        {hovered && !selected && <HoverBadge district={hovered} metric={mapMetric} />}
+        {status !== "ready" && (
+          <p className="scene-status" role={status === "error" ? "alert" : "status"}>
+            {status === "error" ? "La maquette n'a pas pu se charger. Rechargez la page." : "Chargement de la ville"}
+          </p>
+        )}
+        <div className="scene-tip" ref={tipRef} hidden aria-hidden="true" />
+        <ContextCard ref={cardRef} />
       </div>
     </section>
   );
 }
 
-function MapLegend({ metric }: { metric: AppState["mapMetric"] }) {
-  const stops = [0, 0.25, 0.5, 0.75, 1];
-  return (
-    <div className="map-legend" aria-hidden="true">
-      <span className="label">{MAP_METRIC_LABEL[metric]}</span>
-      <div className="legend-ramp">
-        {stops.map((t) => (
-          <span key={t} style={{ background: rampColor(metric, t) }} />
-        ))}
-      </div>
-      <div className="legend-ends label">
-        <span>faible</span>
-        <span>eleve</span>
-      </div>
-    </div>
-  );
-}
-
-const METRICS: AppState["mapMetric"][] = [
-  "pollution",
-  "greenery",
-  "density",
-  "energyUse",
-  "satisfaction",
-];
-
-function MetricSwitch({ metric }: { metric: AppState["mapMetric"] }) {
-  return (
-    <div className="map-metric-switch" role="group" aria-label="Couche cartographiee">
-      {METRICS.map((mk) => (
-        <button
-          key={mk}
-          className={`btn ${metric === mk ? "is-active" : ""}`}
-          aria-pressed={metric === mk}
-          onClick={() => actions.setMapMetric(mk)}
-        >
-          {MAP_METRIC_LABEL[mk]}
-        </button>
-      ))}
-    </div>
-  );
-}
-
-function HoverBadge({
-  district,
-  metric,
-}: {
-  district: DistrictState;
-  metric: AppState["mapMetric"];
-}) {
-  return (
-    <div className="hover-badge" aria-hidden="true">
-      <strong>{district.name}</strong>
-      <span className="label">{DISTRICT_FN_LABEL[district.fn]}</span>
-      <span className="num">
-        {MAP_METRIC_LABEL[metric]} · {Math.round(metricValue(district, metric) * 100)}
-      </span>
-    </div>
-  );
+/** Retire du ruban les troncons qui passent au-dessus de l'eau. */
+function dropOffshore(g: THREE.BufferGeometry) {
+  const p = g.attributes.position as THREE.BufferAttribute;
+  const keep: number[] = [];
+  for (let i = 0; i < p.count; i += 6) {
+    const x = (p.getX(i) + p.getX(i + 2)) / 2, z = (p.getZ(i) + p.getZ(i + 2)) / 2;
+    if (isLand(x, z) && riverDist(x, z) > 0.3) for (let k = 0; k < 6; k++) keep.push(i + k);
+  }
+  g.setIndex(keep);
 }

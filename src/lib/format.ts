@@ -10,7 +10,7 @@ export function fmtNumber(v: number, digits = 0): string {
 export function fmtIndicator(key: IndicatorKey, v: number): string {
   switch (key) {
     case "carbon":
-      return v.toFixed(1);
+      return fmtNumber(v, 1);
     case "budget":
       return (v >= 0 ? "+" : "") + fmtNumber(v);
     default:
@@ -19,12 +19,12 @@ export function fmtIndicator(key: IndicatorKey, v: number): string {
 }
 
 export function fmtSigned(v: number, digits = 1): string {
-  const s = v.toFixed(digits);
-  return v > 0 ? `+${s}` : s;
+  const s = fmtNumber(Math.abs(v), digits);
+  return v > 0 ? `+${s}` : v < 0 ? `−${s}` : s;
 }
 
 export function fmtPop(v: number): string {
-  if (v >= 1000) return `${(v / 1000).toFixed(v >= 100000 ? 0 : 1)} k`;
+  if (v >= 1000) return `${fmtNumber(v / 1000, v >= 100000 ? 0 : 1)} k`;
   return fmtNumber(v);
 }
 

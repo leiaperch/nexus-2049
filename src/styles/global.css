@@ -14,7 +14,7 @@ body,
 
 body {
   margin: 0;
-  background: var(--ink-950);
+  background: #1c2a33;
   color: var(--paper);
   font-family: var(--font-sans);
   font-size: var(--fs-base);
@@ -27,30 +27,6 @@ body {
 
 #root {
   isolation: isolate;
-}
-
-/* Fond : grille cartographique + vignettage subtil */
-body::before {
-  content: "";
-  position: fixed;
-  inset: 0;
-  background-image: linear-gradient(var(--grid) 1px, transparent 1px),
-    linear-gradient(90deg, var(--grid) 1px, transparent 1px);
-  background-size: 32px 32px;
-  z-index: 0;
-  pointer-events: none;
-}
-body::after {
-  content: "";
-  position: fixed;
-  inset: 0;
-  background: radial-gradient(
-    130% 120% at 50% 0%,
-    transparent 40%,
-    rgba(0, 0, 0, 0.55) 100%
-  );
-  z-index: 0;
-  pointer-events: none;
 }
 
 h1,
@@ -70,21 +46,16 @@ button {
 
 /* — Utilitaires typographiques — */
 .mono {
-  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
 .label {
-  font-family: var(--font-mono);
   font-size: var(--fs-micro);
   letter-spacing: var(--tracking-wide);
-  text-transform: uppercase;
   color: var(--paper-faint);
 }
 .label-strong {
-  font-family: var(--font-mono);
   font-size: var(--fs-xs);
   letter-spacing: var(--tracking-wide);
-  text-transform: uppercase;
   color: var(--paper-dim);
 }
 .num {
@@ -116,12 +87,11 @@ button {
   top: -60px;
   z-index: var(--z-toast);
   background: var(--focus);
-  color: #111;
+  color: #241300;
   padding: var(--sp-2) var(--sp-4);
   font-family: var(--font-mono);
   font-size: var(--fs-xs);
   letter-spacing: var(--tracking-wide);
-  text-transform: uppercase;
   text-decoration: none;
   transition: top var(--dur) var(--ease);
 }
@@ -148,18 +118,17 @@ button {
 
 /* — Boutons generiques — */
 .btn {
+  font-family: var(--font-sans);
   display: inline-flex;
   align-items: center;
   gap: var(--sp-2);
-  min-height: 34px;
-  padding: 0 var(--sp-3);
+  min-height: 40px;
+  padding: 0 var(--sp-4);
   background: transparent;
   border: 1px solid var(--line);
   color: var(--paper-dim);
-  font-family: var(--font-mono);
-  font-size: var(--fs-xs);
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  font-size: var(--fs-sm);
+  font-weight: 600;
   border-radius: var(--radius);
   transition: border-color var(--dur-fast) var(--ease),
     color var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease);
@@ -175,7 +144,7 @@ button {
 .btn.is-active {
   border-color: var(--focus);
   color: var(--paper);
-  background: rgba(242, 193, 78, 0.08);
+  background: var(--accent-soft);
 }
 .btn:disabled {
   opacity: 0.38;

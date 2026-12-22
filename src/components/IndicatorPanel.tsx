@@ -90,11 +90,11 @@ export function IndicatorPanel() {
   ];
   const compareYear = useSelector((s) => s.compareYear);
   return (
-    <section className="panel indicators" aria-label="Indicateurs de la metropole">
+    <section className="panel indicators" aria-label="Indicateurs de la métropole">
       <header className="panel-head">
         <h2 className="panel-title">Indicateurs</h2>
         <span className="label">
-          {compareYear ? `Δ vs ${compareYear}` : "temps reel"}
+          {compareYear ? `Écart avec ${compareYear}` : "Écart sur un an"}
         </span>
       </header>
       <ul className="ind-list">

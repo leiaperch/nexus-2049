@@ -1,10 +1,12 @@
 import { useEffect } from "react";
-import { actions, useSelector } from "../store/store";
+import { actions, getState, useSelector } from "../store/store";
 import { sfx } from "../lib/audio";
 
+const MONTH_MS = 2600;
+
 /**
- * Boucle d'horloge : quand la lecture est active, avance d'une annee
- * toutes les (2000 / vitesse) ms. Independante du rendu React.
+ * Boucle d'horloge : quand la lecture est active, avance d'un mois
+ * toutes les (MONTH_MS / vitesse) ms. Independante du rendu React.
  */
 export function useClock() {
   const playing = useSelector((s) => s.playing);
@@ -12,10 +14,11 @@ export function useClock() {
 
   useEffect(() => {
     if (!playing) return;
-    const interval = 1900 / speed;
+    const interval = MONTH_MS / speed;
     const id = window.setInterval(() => {
+      const before = getState().currentYear;
       actions.tickForward();
-      sfx.year();
+      if (getState().currentYear !== before) sfx.year();
     }, interval);
     return () => window.clearInterval(id);
   }, [playing, speed]);

@@ -1,22 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { TopBar } from "./components/TopBar";
 import { CityScene } from "./components/CityScene";
-import { IndicatorPanel } from "./components/IndicatorPanel";
-import { Timeline } from "./components/Timeline";
-import { EventFeed } from "./components/EventFeed";
 import { YearDossiers } from "./components/YearDossiers";
+import { Dashboard } from "./components/Dashboard";
+import { Crews, Figures, TimeBar, Tools } from "./components/Hud";
 import { Epilogue } from "./components/Epilogue";
-import { DecisionPrompt } from "./components/DecisionPrompt";
-import { DistrictInspector } from "./components/DistrictInspector";
 import { DecisionCenter } from "./components/DecisionCenter";
 import { CommandPalette } from "./components/CommandPalette";
-import { Archives } from "./components/Archives";
 import { Intro } from "./components/Intro";
 import { Toast } from "./components/Toast";
 import { HelpOverlay } from "./components/HelpOverlay";
 import { useClock } from "./hooks/useClock";
-import { actions, useStore } from "./store/store";
+import { actions, getState, useStore } from "./store/store";
 import { setAudioEnabled, sfx } from "./lib/audio";
 import { HERO } from "./lib/hero";
 
@@ -25,6 +20,8 @@ const MAP_KEYS = ["pollution", "greenery", "density", "energyUse", "satisfaction
 export default function App() {
   const state = useStore();
   const [intro, setIntro] = useState(true);
+  const [dashOpen, setDashOpen] = useState(false);
+  const [restartOpen, setRestartOpen] = useState(false);
   const [decisionsOpen, setDecisionsOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
@@ -52,6 +49,7 @@ export default function App() {
     setPaletteOpen(false);
     setDecisionsOpen(true);
   }, []);
+  const openDashboard = useCallback(() => setDashOpen(true), []);
   const openHelp = useCallback(() => {
     setPaletteOpen(false);
     setHelpOpen(true);
@@ -91,8 +89,12 @@ export default function App() {
       if (e.key === "Escape") {
         setPaletteOpen(false);
         setDecisionsOpen(false);
+        setDashOpen(false);
+        setRestartOpen(false);
         setHelpOpen(false);
         setEgg(false);
+        actions.selectBuilding(null);
+        if (getState().selectedDistrict) actions.selectDistrict(null);
         return;
       }
       if (isTyping(e.target) || e.metaKey || e.ctrlKey || e.altKey) return;
@@ -101,7 +103,7 @@ export default function App() {
       eggBuf.current = (eggBuf.current + e.key.toLowerCase()).slice(-6);
       if (eggBuf.current === "oracle") {
         setEgg(true);
-        actions.toast("PROTOCOLE ORACLE deverrouille", "info");
+        actions.toast("PROTOCOLE ORACLE déverrouillé", "info");
         eggBuf.current = "";
       }
 
@@ -136,7 +138,7 @@ export default function App() {
           break;
         case "v":
         case "V":
-          actions.toggleMode();
+          setDashOpen((v) => !v);
           break;
         case "m":
         case "M":
@@ -160,11 +162,8 @@ export default function App() {
   if (HERO) {
     return (
       <div className="app hero">
-        <main id="stage" className="stage" data-mode="ops">
-          <div className="stage-map">
-            <CityScene />
-            <DistrictInspector />
-          </div>
+        <main id="stage" className="stage">
+          <CityScene />
         </main>
       </div>
     );
@@ -180,39 +179,20 @@ export default function App() {
         {intro && <Intro key="intro" onDone={() => setIntro(false)} />}
       </AnimatePresence>
 
-      <div className={`app ${egg ? "egg-on" : ""}`} aria-hidden={intro ? true : undefined}>
-        <TopBar
-          onOpenDecisions={() => setDecisionsOpen(true)}
-          onOpenPalette={() => setPaletteOpen(true)}
-          onOpenHelp={() => setHelpOpen(true)}
-        />
-
-        <main id="stage" className="stage" data-mode={state.mode}>
-          {state.mode === "ops" ? (
-            <>
-              <div className="stage-map">
-                <CityScene />
-                <DistrictInspector />
-              </div>
-              <div className="stage-rail">
-                <IndicatorPanel />
-                <EventFeed />
-              </div>
-            </>
-          ) : (
-            <Archives />
-          )}
+      <div className={`app ${egg ? "egg-on" : ""}`} {...(intro ? { inert: "" } : {})}>
+        <main id="stage" className="stage">
+          <CityScene />
         </main>
-
-        <Timeline />
-
-        <AnimatePresence>
-          {!intro &&
-            !state.dossiersOpen &&
-            !state.epilogueOpen &&
-            actions.blocked() && <DecisionPrompt key="prompt" />}
-        </AnimatePresence>
+        <div className="hud">
+          <Figures onOpen={() => setDashOpen(true)} />
+          <Tools onDashboard={() => setDashOpen(true)} onRegister={() => setDecisionsOpen(true)} onHelp={() => setHelpOpen(true)} onRestart={() => setRestartOpen(true)} />
+          <Crews />
+          <TimeBar />
+        </div>
       </div>
+
+      {dashOpen && <Dashboard onClose={() => setDashOpen(false)} />}
+      {restartOpen && <Restart onClose={() => setRestartOpen(false)} />}
 
       <AnimatePresence>
         {decisionsOpen && (
@@ -225,6 +205,7 @@ export default function App() {
           onClose={() => setPaletteOpen(false)}
           openDecisions={openDecisions}
           openHelp={openHelp}
+          openDashboard={openDashboard}
         />
       )}
 
@@ -252,10 +233,10 @@ export default function App() {
             onClick={() => setEgg(false)}
           >
             <div className="egg-card">
-              <span className="label">NEXUS · journal systeme scelle</span>
+              <span className="label">NEXUS · journal système scellé</span>
               <p className="egg-text">
                 « La ville n'a pas d'avenir unique. Chaque projection que vous
-                lisez est une hypothese que NEXUS tient pour vraie le temps d'une
+                lisez est une hypothèse que NEXUS tient pour vraie le temps d'une
                 deliberation. Le futur affiche est deterministe ; votre role ne
                 l'est pas. » — note de conception, 2049.
               </p>
@@ -267,5 +248,29 @@ export default function App() {
 
       <Toast />
     </>
+  );
+}
+
+/** Confirmation avant d'effacer la partie en cours. */
+function Restart({ onClose }: { onClose: () => void }) {
+  return (
+    <div className="drawer-scrim is-center" onClick={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="card ask" role="alertdialog" aria-modal="true" aria-labelledby="ask-title" aria-describedby="ask-text">
+        <h2 id="ask-title">Recommencer la partie ?</h2>
+        <p id="ask-text">Vos dossiers et vos chantiers sont effacés, la ville revient à janvier 2049.</p>
+        <div className="ask-actions">
+          <button className="btn" onClick={onClose} autoFocus>Garder ma partie</button>
+          <button
+            className="go is-danger"
+            onClick={() => {
+              actions.reset();
+              onClose();
+            }}
+          >
+            Recommencer
+          </button>
+        </div>
+      </div>
+    </div>
   );
 }

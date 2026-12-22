@@ -1,3 +1,4 @@
+import { dateIndex, MONTHS, WORKS, workCost, workEnd, type Work } from "./chantiers";
 import {
   DECISION_BY_ID,
   DECISIONS,
@@ -11,6 +12,7 @@ import {
   SCALES,
   START_YEAR,
   type Decision,
+  type DistrictDeltas,
   type DistrictState,
   type EnactedDecision,
   type Indicators,
@@ -210,36 +212,36 @@ function thresholdEvents(
     once("budget-debt", {
       tone: "alerte",
       source: "Direction des finances",
-      title: "La collectivite bascule en deficit",
-      body: "La tresorerie passe sous zero. L'agence de notation place Meridienne sous surveillance ; le cout de la dette augmente.",
+      title: "La collectivité bascule en déficit",
+      body: "La trésorerie passe sous zéro. L'agence de notation place Méridienne sous surveillance ; le coût de la dette augmente.",
     });
   if (ind.trust < 35)
     once("trust-low", {
       tone: "alerte",
       source: "Observatoire citoyen",
-      title: "Defiance civique aigue",
-      body: "La confiance chute sous le seuil critique. Les concertations sont boycottees et la mise en oeuvre des politiques ralentit.",
+      title: "Défiance civique aiguë",
+      body: "La confiance chute sous le seuil critique. Les concertations sont boycottées et la mise en œuvre des politiques ralentit.",
     });
   if (ind.carbon < 9)
     once("carbon-goal", {
       tone: "positif",
-      source: "Agence climat regionale",
-      title: "Trajectoire 1,5 C tenue",
-      body: "Les emissions nettes passent sous 9 Mt/an : Meridienne rejoint le club des metropoles alignees sur l'accord climatique.",
+      source: "Agence climat régionale",
+      title: "Trajectoire 1,5 °C tenue",
+      body: "Les émissions nettes passent sous 9 Mt/an : Méridienne rejoint le club des métropoles alignées sur l'accord climatique.",
     });
   if (ind.biodiversity > 70)
     once("bio-high", {
       tone: "positif",
-      source: "Office de la biodiversite",
-      title: "Trame verte reconstituee",
-      body: "La continuite ecologique est retablie du Bas-Marais a Solferine : retour d'especes disparues depuis 2030.",
+      source: "Office de la biodiversité",
+      title: "Trame verte reconstituée",
+      body: "La continuité écologique est rétablie du Bas-Marais à Solférine : retour d'espèces disparues depuis 2030.",
     });
   if (ind.qol > 78)
     once("qol-high", {
       tone: "positif",
       source: "Institut de veille urbaine",
-      title: "Qualite de vie de reference",
-      body: "Meridienne se classe premiere de sa strate pour la qualite de vie percue.",
+      title: "Qualité de vie de référence",
+      body: "Méridienne se classe première de sa strate pour la qualité de vie perçue.",
     });
   return out;
 }
@@ -281,9 +283,10 @@ export interface Projection {
 
 /**
  * Recalcule toute la trajectoire 2049 -> 2069 a partir de l'ensemble
- * des decisions promulguees. Fonction pure et deterministe.
+ * des decisions promulguees et des chantiers. Fonction pure et deterministe.
+ * `now` borne l'annee en cours : un chantier non livre n'y produit encore aucun effet.
  */
-export function project(enacted: EnactedDecision[]): Projection {
+export function project(enacted: EnactedDecision[], works: Work[] = [], now = Infinity): Projection {
   // chaque arbitrage porte l'ampleur retenue : elle module cout et portee
   type Enacted = { d: Decision; s: ScaleSpec };
   const decisionsByYear = new Map<number, Enacted[]>();
@@ -307,6 +310,7 @@ export function project(enacted: EnactedDecision[]): Projection {
   const ind: Indicators = { ...INITIAL_INDICATORS };
   let districts = cloneDistricts(INITIAL_DISTRICTS);
   const activeDecisions: Enacted[] = [];
+  const delivered = new Set<Work>();
   const firedThresholds = new Set<string>();
   const timeline: YearState[] = [];
   const byYear: Record<number, YearState> = {};
@@ -328,12 +332,12 @@ export function project(enacted: EnactedDecision[]): Projection {
       events.push({
         year,
         tone: d.kind === "crise" ? "alerte" : "neutre",
-        source: d.kind === "crise" ? "Cellule de crise" : "Conseil metropolitain",
+        source: d.kind === "crise" ? "Cellule de crise" : "Conseil métropolitain",
         title:
           d.kind === "crise"
-            ? `${d.ref} — réponse ${s.label.toLowerCase()}`
-            : `Deliberation ${d.ref} adoptee (${s.label.toLowerCase()})`,
-        body: `${d.title} — ${d.line}`,
+            ? `${d.title}, réponse ${s.label.toLowerCase()}`
+            : `${d.title}, voté (${s.label.toLowerCase()})`,
+        body: d.line,
         cause: d.id,
       });
       // programmer les effets differes, mis a l'echelle
@@ -364,8 +368,8 @@ export function project(enacted: EnactedDecision[]): Projection {
             tone: "negatif",
             narrative:
               d.kind === "crise"
-                ? `Les suites de ${d.ref} n'ont jamais été traitées au fond : reprise en urgence des ouvrages provisoires, aux frais de la collectivité.`
-                : `${d.ref} conduite au strict minimum : la mesure doit être reprise, et son coût différé s'ajoute au budget.`,
+                ? `Les suites de « ${d.title} » n'ont jamais été traitées au fond : reprise en urgence des ouvrages provisoires, aux frais de la collectivité.`
+                : `« ${d.title} » conduit au strict minimum : la mesure doit être reprise, et son coût différé s'ajoute au budget.`,
           },
           d.id,
         );
@@ -378,10 +382,32 @@ export function project(enacted: EnactedDecision[]): Projection {
             delay: 0,
             indicators: { qol: 3, trust: 4, biodiversity: 1.5 },
             tone: "positif",
-            narrative: `La réponse ample apportée à ${d.ref} laisse des ouvrages surdimensionnés : le territoire encaisse les chocs suivants sans dommage.`,
+            narrative: `La réponse ample apportée à « ${d.title} » laisse des ouvrages surdimensionnés : le territoire encaisse les chocs suivants sans dommage.`,
           },
           d.id,
         );
+      }
+    }
+
+    // 2 bis. chantiers : depense au lancement, effets a la livraison
+    const first = dateIndex(year, 0), last = first + MONTHS - 1;
+    const horizon = now >= first && now <= last ? now : last;
+    for (const w of works) {
+      const spec = WORKS[w.kind], end = workEnd(w);
+      if (w.start >= first && w.start <= last) {
+        ind.budget -= workCost(w.kind, w.size);
+        ind.trust += spec.trust * w.size;
+      }
+      if (delivered.has(w)) ind.budget += spec.recurring * w.size;
+      else if (end <= horizon) {
+        delivered.add(w);
+        addIndicators(ind, scaled(spec.indicators, w.size));
+        const d = districts.find((x) => x.id === w.district);
+        if (d) {
+          d.population += w.people;
+          for (const [k, v] of Object.entries(spec.district) as [keyof DistrictDeltas, number][])
+            d[k] = Math.min(k === "population" ? Infinity : 100, Math.max(0, d[k] + v * w.size));
+        }
       }
     }
 
@@ -411,8 +437,8 @@ export function project(enacted: EnactedDecision[]): Projection {
         events.push({
           year,
           tone: effect.tone ?? "neutre",
-          source: "NEXUS — suivi d'impact",
-          title: "Consequence differee",
+          source: "NEXUS, suivi d'impact",
+          title: "Conséquence différée",
           body: effect.narrative,
           cause,
         });
@@ -605,12 +631,12 @@ export function canEnact(
   if (decision.requires && !enacted.some((e) => e.decisionId === decision.requires))
     return {
       ok: false,
-      reason: `Prerequis : ${DECISION_BY_ID[decision.requires]?.ref ?? decision.requires}`,
+      reason: `Voter d'abord « ${DECISION_BY_ID[decision.requires]?.title ?? decision.requires} »`,
     };
   if (decision.excludes) {
     for (const ex of decision.excludes) {
       if (enacted.some((e) => e.decisionId === ex))
-        return { ok: false, reason: `Incompatible avec ${DECISION_BY_ID[ex]?.ref}` };
+        return { ok: false, reason: `Incompatible avec « ${DECISION_BY_ID[ex]?.title} »` };
     }
   }
   return { ok: true };

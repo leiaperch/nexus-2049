@@ -2,14 +2,11 @@ import { useRef } from "react";
 import { END_YEAR, START_YEAR, YEARS } from "../sim/types";
 import { actions, useStore } from "../store/store";
 
-const SPEEDS = [0.5, 1, 2, 4] as const;
-
 export function Timeline() {
   const state = useStore();
-  const { currentYear, playing, speed, projection, compareYear } = state;
+  const { currentYear, projection, compareYear } = state;
   const trackRef = useRef<HTMLDivElement>(null);
   const draggingRef = useRef(false);
-  const blocked = actions.blocked();
   const frontier = actions.frontier();
 
   const pct = ((currentYear - START_YEAR) / (YEARS - 1)) * 100;
@@ -54,61 +51,13 @@ export function Timeline() {
   return (
     <section className="timeline" aria-label="Ligne temporelle 2049-2069">
       <div className="tl-controls">
-        <button
-          className={`btn btn-icon ${blocked ? "is-locked" : ""}`}
-          onClick={() => actions.togglePlay()}
-          aria-label={
-            blocked
-              ? "Lecture bloquee : arbitrez un dossier"
-              : playing
-                ? "Mettre en pause"
-                : "Lancer la simulation"
-          }
-          aria-pressed={playing}
-        >
-          {blocked ? "⊘" : playing ? "❚❚" : "▶"}
-        </button>
-        <button
-          className="btn btn-icon"
-          onClick={() => actions.stepYear(-1)}
-          aria-label="Annee precedente"
-        >
-          ◄
-        </button>
-        <button
-          className="btn btn-icon"
-          onClick={() => actions.stepYear(1)}
-          aria-label="Annee suivante"
-        >
-          ►
-        </button>
-        <button
-          className="btn"
-          onClick={() => actions.cycleSpeed()}
-          aria-label={`Vitesse ${speed} fois. Cliquer pour changer.`}
-        >
-          ×{speed}
-        </button>
-        <div className="tl-speedbar" role="group" aria-label="Vitesse de simulation">
-          {SPEEDS.map((sp) => (
-            <button
-              key={sp}
-              className={`tl-speed ${speed === sp ? "is-active" : ""}`}
-              onClick={() => actions.setSpeed(sp)}
-              aria-pressed={speed === sp}
-              aria-label={`Vitesse ${sp}x`}
-            >
-              {sp}
-            </button>
-          ))}
-        </div>
         <div className="tl-year">
           <span className="tl-year-num num">{currentYear}</span>
-          <span className="label">annee de reference</span>
+          
         </div>
         <div className="tl-compare">
           <label className="label" htmlFor="cmp">
-            comparer
+            Comparer à
           </label>
           <select
             id="cmp"
@@ -118,7 +67,7 @@ export function Timeline() {
               actions.setCompareYear(e.target.value ? Number(e.target.value) : null)
             }
           >
-            <option value="">—</option>
+            <option value="">aucune année</option>
             {Array.from({ length: YEARS }, (_, i) => START_YEAR + i).map((y) => (
               <option key={y} value={y}>
                 {y}
@@ -144,7 +93,7 @@ export function Timeline() {
               className={`tl-tick ${y % 5 === 0 ? "major" : ""}`}
               style={{ left: `${((y - START_YEAR) / (YEARS - 1)) * 100}%` }}
             >
-              {y % 5 === 0 && <em className="tl-tick-label num">{y}</em>}
+              {y % 5 === 0 && <span className="tl-tick-label num">{y}</span>}
             </span>
           ))}
         </div>
@@ -192,11 +141,11 @@ export function Timeline() {
           style={{ left: `${pct}%` }}
           role="slider"
           tabIndex={0}
-          aria-label="Annee de la simulation"
+          aria-label="Année de la simulation"
           aria-valuemin={START_YEAR}
           aria-valuemax={END_YEAR}
           aria-valuenow={currentYear}
-          aria-valuetext={`Annee ${currentYear}`}
+          aria-valuetext={`Année ${currentYear}`}
           onKeyDown={(e) => {
             if (e.key === "ArrowLeft" || e.key === "ArrowDown") {
               e.preventDefault();
@@ -213,7 +162,6 @@ export function Timeline() {
             }
           }}
         >
-          <span className="tl-handle-flag num">{currentYear}</span>
         </div>
       </div>
     </section>

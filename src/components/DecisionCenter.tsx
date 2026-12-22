@@ -51,7 +51,7 @@ export function DecisionCenter({ onClose }: { onClose: () => void }) {
       >
         <header className="drawer-head">
           <div>
-            <span className="label">NEXUS · registre</span>
+            <span className="label">Tous les dossiers</span>
             <h2 className="drawer-title">Politiques</h2>
           </div>
           <button className="btn btn-icon" onClick={onClose} aria-label="Fermer">
@@ -61,11 +61,11 @@ export function DecisionCenter({ onClose }: { onClose: () => void }) {
 
         <p className="drawer-intro">
           Seuls les dossiers soumis en{" "}
-          <strong className="num">{state.currentYear}</strong> sont arbitrables.
+          <strong className="num">{state.currentYear}</strong> peuvent être votés.
           Les autres restent consultables.
         </p>
 
-        <div className="track-tabs" role="tablist" aria-label="Axes strategiques">
+        <div className="track-tabs" role="tablist" aria-label="Axes stratégiques">
           {TRACKS.map((t) => (
             <button
               key={t}
@@ -74,7 +74,6 @@ export function DecisionCenter({ onClose }: { onClose: () => void }) {
               className={`track-tab ${track === t ? "is-active" : ""}`}
               onClick={() => setTrack(t)}
             >
-              <span className="label">{TRACK_META[t].code}</span>
               <span className="track-tab-name">{TRACK_META[t].label}</span>
             </button>
           ))}
@@ -109,9 +108,6 @@ function RegRow({
     <li className={`reg-row ${enacted ? "is-enacted" : ""}`}>
       <div className="reg-main">
         <div className="reg-top">
-          <span className="label-strong reg-ref" data-track={decision.track}>
-            {decision.ref}
-          </span>
           <span className="reg-title">{decision.title}</span>
           <span className="num reg-cost">−{decision.upfront} M</span>
         </div>
@@ -135,16 +131,16 @@ function RegRow({
       </div>
       <div className="reg-action">
         {enacted ? (
-          <span className="dc-badge on">EN VIGUEUR</span>
+          <span className="dc-badge on">En vigueur</span>
         ) : offered ? (
           <button
             className="btn dossier-go"
             onClick={() => actions.enactDecision(decision.id)}
           >
-            Arbitrer
+            Voter
           </button>
         ) : (
-          <span className="reg-locked label">non soumis</span>
+          <span className="reg-locked label">Pas cette année</span>
         )}
       </div>
     </li>

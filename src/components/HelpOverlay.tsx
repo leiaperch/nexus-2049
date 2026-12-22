@@ -2,19 +2,19 @@ import { useEffect } from "react";
 
 const SHORTCUTS: { keys: string[]; desc: string }[] = [
   { keys: ["Espace"], desc: "Lancer / mettre en pause la simulation" },
-  { keys: ["←", "→"], desc: "Reculer / avancer d'une annee" },
+  { keys: ["←", "→"], desc: "Reculer / avancer d'une année" },
   { keys: ["⇧", "←/→"], desc: "Sauter de cinq ans" },
-  { keys: ["Home", "End"], desc: "Aller a 2049 / 2069" },
+  { keys: ["Home", "End"], desc: "Aller à 2049 / 2069" },
   { keys: ["S"], desc: "Changer la vitesse de simulation" },
-  { keys: ["D"], desc: "Ouvrir le centre de decision" },
-  { keys: ["V"], desc: "Basculer Operationnel / Archives" },
+  { keys: ["D"], desc: "Ouvrir le registre des politiques" },
+  { keys: ["V"], desc: "Ouvrir le tableau de bord" },
   { keys: ["M"], desc: "Activer / couper l'ambiance sonore" },
-  { keys: ["1", "…", "5"], desc: "Changer la couche cartographiee" },
-  { keys: ["Ctrl", "Z"], desc: "Annuler la derniere decision" },
-  { keys: ["Ctrl", "Y"], desc: "Retablir" },
+  { keys: ["1", "…", "5"], desc: "Changer la couche cartographiée" },
+  { keys: ["Ctrl", "Z"], desc: "Annuler la dernière décision" },
+  { keys: ["Ctrl", "Y"], desc: "Rétablir" },
   { keys: ["⌘/Ctrl", "K"], desc: "Palette de commandes" },
   { keys: ["?"], desc: "Afficher cette aide" },
-  { keys: ["Echap"], desc: "Fermer les panneaux" },
+  { keys: ["Échap"], desc: "Fermer les panneaux" },
 ];
 
 export function HelpOverlay({ onClose }: { onClose: () => void }) {

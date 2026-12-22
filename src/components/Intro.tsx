@@ -3,11 +3,15 @@ import { AnimatePresence, motion } from "framer-motion";
 import { useStore } from "../store/store";
 
 const LINES = [
-  "METROPOLE DE MERIDIENNE",
-  "4,07 millions d'habitants · estuaire · strate critique",
-  "Apres le Grand Decrochage climatique de 2041,",
-  "la ville confie sa conduite a un systeme d'exploitation urbain.",
+  "MÉTROPOLE DE MÉRIDIENNE",
+  "407 000 habitants au bord de l'estuaire",
+  "Après le Grand Décrochage climatique de 2041,",
+  "la ville confie sa conduite à un système d'exploitation urbain.",
 ];
+
+const FILM = `${import.meta.env.BASE_URL}film/`;
+/** Rythme cale sur les 14,6 s du film. */
+const FIRST_LINE_MS = 700, LINE_MS = 2700, LAST_MS = 3000;
 
 /** Sequence d'ouverture < 15 s. Peut etre passee a tout moment. */
 export function Intro({ onDone }: { onDone: () => void }) {
@@ -17,10 +21,10 @@ export function Intro({ onDone }: { onDone: () => void }) {
   useEffect(() => {
     if (reduced) return;
     if (step >= LINES.length + 1) {
-      const t = window.setTimeout(onDone, 900);
+      const t = window.setTimeout(onDone, LAST_MS);
       return () => window.clearTimeout(t);
     }
-    const t = window.setTimeout(() => setStep((s) => s + 1), step === 0 ? 700 : 1600);
+    const t = window.setTimeout(() => setStep((s) => s + 1), step === 0 ? FIRST_LINE_MS : LINE_MS);
     return () => window.clearTimeout(t);
   }, [step, reduced, onDone]);
 
@@ -39,16 +43,15 @@ export function Intro({ onDone }: { onDone: () => void }) {
       exit={{ opacity: 0 }}
       transition={{ duration: 0.6 }}
       role="dialog"
-      aria-label="Sequence d'introduction"
+      aria-label="Séquence d'introduction"
     >
-      <div className="intro-grid" aria-hidden="true" />
-      <div className="intro-scan" aria-hidden="true" />
+      {reduced ? (
+        <img className="intro-film" src={`${FILM}fin.webp`} alt="" />
+      ) : (
+        <video className="intro-film" src={`${FILM}intro.mp4`} poster={`${FILM}debut.webp`} autoPlay muted playsInline preload="auto" aria-hidden="true" />
+      )}
+      <div className="intro-shade" aria-hidden="true" />
       <div className="intro-body">
-        <div className="intro-boot label">
-          <span>NEXUS</span>
-          <span>v20.49</span>
-          <span className="intro-blink">initialisation</span>
-        </div>
         <div className="intro-wordmark">
           <span className="intro-nexus">NEXUS</span>
           <span className="intro-year num">2049</span>
@@ -72,7 +75,7 @@ export function Intro({ onDone }: { onDone: () => void }) {
         <button className="intro-enter btn" onClick={onDone} autoFocus>
           Prendre les commandes →
         </button>
-        <p className="intro-skip label">Entree / Echap pour entrer</p>
+        <p className="intro-skip label">Entrée / Échap pour entrer</p>
       </div>
     </motion.div>
   );

@@ -16,9 +16,10 @@ interface Props {
   onClose: () => void;
   openDecisions: () => void;
   openHelp: () => void;
+  openDashboard: () => void;
 }
 
-export function CommandPalette({ onClose, openDecisions, openHelp }: Props) {
+export function CommandPalette({ onClose, openDecisions, openHelp, openDashboard }: Props) {
   const state = useStore();
   const [q, setQ] = useState("");
   const [active, setActive] = useState(0);
@@ -35,13 +36,13 @@ export function CommandPalette({ onClose, openDecisions, openHelp }: Props) {
         run: () => actions.togglePlay(),
       },
       { id: "speed", label: `Vitesse ×${state.speed} → cycler`, hint: "S", group: "Temps", run: () => actions.cycleSpeed() },
-      { id: "y-start", label: "Aller a 2049", hint: "Home", group: "Temps", run: () => actions.setYear(2049) },
-      { id: "y-end", label: "Aller a 2069", hint: "End", group: "Temps", run: () => actions.setYear(2069) },
-      { id: "undo", label: "Annuler la derniere decision", hint: "Ctrl+Z", group: "Edition", run: () => actions.undo() },
-      { id: "redo", label: "Retablir", hint: "Ctrl+Y", group: "Edition", run: () => actions.redo() },
-      { id: "reset", label: "Reinitialiser la trajectoire", hint: "", group: "Edition", run: () => actions.reset() },
-      { id: "decisions", label: "Ouvrir le centre de decision", hint: "D", group: "Navigation", run: openDecisions },
-      { id: "mode", label: state.mode === "ops" ? "Basculer en mode Archives" : "Basculer en mode Operationnel", hint: "V", group: "Navigation", run: () => actions.toggleMode() },
+      { id: "y-start", label: "Aller à 2049", hint: "Home", group: "Temps", run: () => actions.setYear(2049) },
+      { id: "y-end", label: "Aller à 2069", hint: "End", group: "Temps", run: () => actions.setYear(2069) },
+      { id: "undo", label: "Annuler la dernière décision", hint: "Ctrl+Z", group: "Édition", run: () => actions.undo() },
+      { id: "redo", label: "Rétablir", hint: "Ctrl+Y", group: "Édition", run: () => actions.redo() },
+      { id: "reset", label: "Réinitialiser la trajectoire", hint: "", group: "Édition", run: () => actions.reset() },
+      { id: "decisions", label: "Ouvrir le registre des politiques", hint: "D", group: "Navigation", run: openDecisions },
+      { id: "dash", label: "Ouvrir le tableau de bord", hint: "V", group: "Navigation", run: openDashboard },
       { id: "sound", label: state.soundOn ? "Couper le son" : "Activer l'ambiance sonore", hint: "M", group: "Navigation", run: () => actions.toggleSound() },
       { id: "help", label: "Afficher les raccourcis clavier", hint: "?", group: "Navigation", run: openHelp },
       { id: "bilan", label: "Ouvrir le bilan de mandat", hint: "", group: "Navigation", run: () => actions.openEpilogue() },
@@ -59,7 +60,7 @@ export function CommandPalette({ onClose, openDecisions, openHelp }: Props) {
     actions.currentOffers().forEach((d) =>
       c.push({
         id: `enact-${d.id}`,
-        label: `Arbitrer ${d.ref} — ${d.title}`,
+        label: `Voter : ${d.title}`,
         hint: `${d.upfront} M`,
         group: `Dossiers ${state.currentYear}`,
         run: () => actions.enactDecision(d.id),
@@ -69,12 +70,12 @@ export function CommandPalette({ onClose, openDecisions, openHelp }: Props) {
   }, [
     state.playing,
     state.speed,
-    state.mode,
     state.soundOn,
     state.currentYear,
     state.enacted,
     openDecisions,
     openHelp,
+    openDashboard,
   ]);
 
   const filtered = useMemo(() => {
@@ -108,7 +109,7 @@ export function CommandPalette({ onClose, openDecisions, openHelp }: Props) {
           <input
             ref={inputRef}
             className="palette-field"
-            placeholder="Rechercher une commande, une deliberation, une couche…"
+            placeholder="Rechercher une commande, un dossier, une couche…"
             value={q}
             onChange={(e) => setQ(e.target.value)}
             role="combobox"

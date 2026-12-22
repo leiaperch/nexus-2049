@@ -23,15 +23,14 @@ export function EventFeed() {
   }, [projection, currentYear]);
 
   return (
-    <section className="panel eventfeed" aria-label="Journal des evenements">
+    <section className="panel eventfeed" aria-label="Journal des évènements">
       <header className="panel-head">
-        <h2 className="panel-title">Depeche NEXUS</h2>
-        <span className="label">{events.length} entrees</span>
+        <h2 className="panel-title">Ce qui s'est passé</h2>
       </header>
       <ol className="feed-list" aria-live="polite">
         {events.length === 0 && (
           <li className="feed-empty label">
-            Aucun evenement. Promulguez une deliberation ou avancez le temps.
+            Rien à signaler pour l'instant.
           </li>
         )}
         {events.map((ev, i) => (
